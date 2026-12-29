@@ -29,6 +29,12 @@
 .aster-studio-bar::-webkit-scrollbar { display: none; }
 .aster-studio-bar.is-hidden { display: none; }
 
+/* Reserve clean top breathing room on Markdown notes so the floating bar never covers title/Properties */
+body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-type="markdown"] .cm-scroller,
+body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-type="markdown"] .markdown-preview-view {
+  padding-top: 46px !important;
+}
+
 .aster-studio-bar.is-glass {
   background-color: color-mix(in srgb, var(--aster-bg, var(--background-primary)) 76%, transparent);
   backdrop-filter: blur(14px) saturate(1.25);

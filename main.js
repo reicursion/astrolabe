@@ -4537,11 +4537,13 @@ class AstrolabePlugin extends Plugin {
     this.registerEvent(this.app.workspace.on('active-leaf-change', () => {
       const mv = this.app.workspace.getActiveViewOfType(MarkdownView);
       if (mv) this.lastMarkdownView = mv;
+      this.updateBarVisibility();
       this.refreshContextChip();
       this.positionStudioBar();
       this.scheduleScan();
     }));
     this.registerEvent(this.app.workspace.on('layout-change', () => {
+      this.updateBarVisibility();
       this.positionStudioBar();
       this.scheduleScan();
     }));
@@ -4585,6 +4587,7 @@ class AstrolabePlugin extends Plugin {
 
   onunload() {
     this.closePopover();
+    document.body.classList.remove('astrolabe-bar-top');
     if (this.barEl) this.barEl.remove();
     if (this.observer) this.observer.disconnect();
     document.querySelectorAll('.aster-inline-trigger, .aster-resize-badge').forEach(el => el.remove());
@@ -4914,6 +4917,7 @@ class AstrolabePlugin extends Plugin {
       new Notice('Astrolabe bar hidden — click ✦ in the left ribbon to show again.');
     }, 'Hide toolbar'));
 
+    this.updateBarVisibility();
     this.refreshContextChip();
     this.positionStudioBar();
   }
@@ -4976,9 +4980,18 @@ class AstrolabePlugin extends Plugin {
     }
   }
 
+  isActiveRootMarkdown() {
+    if (this.app.workspace.getActiveViewOfType(MarkdownView)) return true;
+    const rootLeaf = document.querySelector('.workspace-split.mod-root .workspace-leaf.mod-active .workspace-leaf-content');
+    if (rootLeaf) return rootLeaf.getAttribute('data-type') === 'markdown';
+    return false;
+  }
+
   updateBarVisibility() {
     if (!this.barEl) return;
-    this.barEl.classList.toggle('is-hidden', !this.data.showBar);
+    const shouldShow = !!this.data.showBar && this.isActiveRootMarkdown();
+    this.barEl.classList.toggle('is-hidden', !shouldShow);
+    document.body.classList.toggle('astrolabe-bar-top', shouldShow && this.data.toolbarPosition !== 'bottom');
   }
 
   // =========================================================================

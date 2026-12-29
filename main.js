@@ -6289,6 +6289,7 @@ class AstrolabePlugin extends Plugin {
       this.updateBarVisibility();
       this.positionStudioBar();
       this.scheduleScan();
+      this.scheduleExplorerDecorate();
     }));
     this.registerEvent(this.app.workspace.on('editor-change', (editor) => {
       this.tryExpandShorthand(editor);
@@ -6326,8 +6327,12 @@ class AstrolabePlugin extends Plugin {
       }
       if (changed) {
         this.saveData(this.data);
-        this.decorateFileExplorer();
+        this.scheduleExplorerDecorate();
       }
+    }));
+
+    this.registerEvent(this.app.vault.on('create', () => {
+      this.scheduleExplorerDecorate();
     }));
 
     this.registerEvent(this.app.vault.on('delete', (file) => {
@@ -6363,19 +6368,43 @@ class AstrolabePlugin extends Plugin {
     });
 
     this.app.workspace.onLayoutReady(() => {
+      this._mutatingDom = false;
+      this._iconSvgCache = new Map();
       this.positionStudioBar();
       this.scanAndDecorateBlocks();
       this.decorateFileExplorer();
       this.refreshContextChip();
-      this.observer = new MutationObserver(() => this.scheduleScan());
+      this.observer = new MutationObserver((mutations) => {
+        if (this._mutatingDom) return;
+        let needBlocks = false;
+        let needExplorer = false;
+        for (let i = 0; i < mutations.length; i++) {
+          const t = mutations[i].target;
+          if (!t || t.nodeType !== 1) continue;
+          // Ignore our own UI, SVG canvas strokes, and CodeMirror cursor/selection churn
+          if (t.closest && t.closest('.aster-board, .aster-flow, .aster-studio-bar, .aster-popover, .aster-nav-icon, .cm-cursorLayer, .cm-selectionLayer')) {
+            continue;
+          }
+          if (!needExplorer && t.closest && t.closest('.workspace-leaf-content[data-type="file-explorer"], .nav-files-container')) {
+            needExplorer = true;
+          } else if (!needBlocks && t.closest && t.closest('.workspace-split.mod-root .view-content')) {
+            needBlocks = true;
+          }
+          if (needBlocks && needExplorer) break;
+        }
+        if (needBlocks) this.scheduleScan();
+        if (needExplorer) this.scheduleExplorerDecorate();
+      });
       this.observer.observe(document.body, { childList: true, subtree: true });
-      window.setTimeout(() => { this.positionStudioBar(); this.decorateFileExplorer(); }, 500);
-      window.setTimeout(() => { this.positionStudioBar(); this.decorateFileExplorer(); }, 1500);
+      window.setTimeout(() => { this.positionStudioBar(); this.scheduleExplorerDecorate(); }, 500);
+      window.setTimeout(() => { this.positionStudioBar(); this.scheduleExplorerDecorate(); }, 1500);
     });
   }
 
   onunload() {
     this.closePopover();
+    if (this._scanTimer) { window.clearTimeout(this._scanTimer); this._scanTimer = null; }
+    if (this._expTimer) { window.clearTimeout(this._expTimer); this._expTimer = null; }
     document.body.classList.remove('astrolabe-bar-top');
     if (this.barEl) this.barEl.remove();
     if (this.observer) this.observer.disconnect();
@@ -6386,10 +6415,23 @@ class AstrolabePlugin extends Plugin {
     if (this._scanTimer) return;
     this._scanTimer = window.setTimeout(() => {
       this._scanTimer = null;
-      this.positionStudioBar();
-      this.scanAndDecorateBlocks();
+      this._mutatingDom = true;
+      try {
+        this.positionStudioBar();
+        this.scanAndDecorateBlocks();
+      } finally {
+        this._mutatingDom = false;
+        if (this.observer) this.observer.takeRecords();
+      }
+    }, 220);
+  }
+
+  scheduleExplorerDecorate() {
+    if (this._expTimer) return;
+    this._expTimer = window.setTimeout(() => {
+      this._expTimer = null;
       this.decorateFileExplorer();
-    }, 180);
+    }, 220);
   }
 
   // =========================================================================
@@ -6410,6 +6452,17 @@ class AstrolabePlugin extends Plugin {
     return 'file';
   }
 
+  getCachedIconSvg(iconName, fallback) {
+    if (!this._iconSvgCache) this._iconSvgCache = new Map();
+    if (this._iconSvgCache.has(iconName)) return this._iconSvgCache.get(iconName);
+    const tmp = document.createElement('span');
+    setIcon(tmp, iconName);
+    if (!tmp.querySelector('svg') && fallback) setIcon(tmp, fallback);
+    const html = tmp.innerHTML;
+    this._iconSvgCache.set(iconName, html);
+    return html;
+  }
+
   decorateFileExplorer() {
     const enabled = this.data.showFileIcons !== false;
     const explorers = document.querySelectorAll('.workspace-leaf-content[data-type="file-explorer"]');
@@ -6418,47 +6471,51 @@ class AstrolabePlugin extends Plugin {
     const customMap = this.data.fileIcons || {};
     const globalColor = (this.data.fileIconColor || '').trim();
 
-    explorers.forEach((exp) => {
-      const titles = exp.querySelectorAll('.nav-folder-title[data-path], .nav-file-title[data-path]');
-      titles.forEach((titleEl) => {
-        const path = titleEl.getAttribute('data-path');
-        if (!path) return;
-        const contentEl = titleEl.querySelector('.nav-folder-title-content, .nav-file-title-content');
-        if (!contentEl) return;
+    this._mutatingDom = true;
+    try {
+      explorers.forEach((exp) => {
+        // Skip hidden/closed sidebar panes on mobile so we never waste CPU offscreen
+        if (exp.offsetWidth === 0 && exp.offsetHeight === 0) return;
+        const titles = exp.querySelectorAll('.nav-folder-title[data-path], .nav-file-title[data-path]');
+        for (let i = 0; i < titles.length; i++) {
+          const titleEl = titles[i];
+          const path = titleEl.getAttribute('data-path');
+          if (!path) continue;
+          const contentEl = titleEl.querySelector('.nav-folder-title-content, .nav-file-title-content');
+          if (!contentEl) continue;
 
-        const custom = customMap[path] || null;
-        let iconEl = titleEl.querySelector(':scope > .aster-nav-icon');
+          const custom = customMap[path] || null;
+          let iconEl = titleEl.querySelector(':scope > .aster-nav-icon');
 
-        if (!enabled && !custom) {
-          if (iconEl) iconEl.remove();
-          contentEl.style.removeProperty('color');
-          return;
-        }
+          if (!enabled && !custom) {
+            if (iconEl) iconEl.remove();
+            contentEl.style.removeProperty('color');
+            continue;
+          }
 
-        const isFolder = titleEl.classList.contains('nav-folder-title');
-        const isCollapsed = isFolder && titleEl.parentElement && titleEl.parentElement.classList.contains('is-collapsed');
-        const iconName = (custom && custom.icon) || this.getDefaultExplorerIcon(path, isFolder, isCollapsed);
-        const color = (custom && custom.color) || globalColor || '';
-        const colorLabel = !!(custom && custom.colorLabel && custom.color);
-        const sig = `${iconName}|${color}|${colorLabel ? 1 : 0}`;
+          const isFolder = titleEl.classList.contains('nav-folder-title');
+          const isCollapsed = isFolder && titleEl.parentElement && titleEl.parentElement.classList.contains('is-collapsed');
+          const iconName = (custom && custom.icon) || this.getDefaultExplorerIcon(path, isFolder, isCollapsed);
+          const color = (custom && custom.color) || globalColor || '';
+          const colorLabel = !!(custom && custom.colorLabel && custom.color);
+          const sig = `${iconName}|${color}|${colorLabel ? 1 : 0}`;
 
-        if (!iconEl) {
-          iconEl = document.createElement('span');
-          iconEl.className = 'aster-nav-icon';
-          titleEl.insertBefore(iconEl, contentEl);
-        }
+          if (iconEl && iconEl.dataset.asterSig === sig) continue;
 
-        if (iconEl.dataset.asterSig !== sig) {
+          if (!iconEl) {
+            iconEl = document.createElement('span');
+            iconEl.className = 'aster-nav-icon';
+            titleEl.insertBefore(iconEl, contentEl);
+          }
+
           iconEl.dataset.asterSig = sig;
-          iconEl.empty();
           iconEl.classList.toggle('is-colored', !!color);
           if (color) iconEl.style.color = color;
           else iconEl.style.removeProperty('color');
 
-          // Support emoji or Lucide icon name
           if (/^[a-z0-9-]+$/i.test(iconName)) {
-            setIcon(iconEl, iconName);
-            if (!iconEl.querySelector('svg')) setIcon(iconEl, isFolder ? 'folder' : 'file-text');
+            iconEl.classList.remove('is-emoji');
+            iconEl.innerHTML = this.getCachedIconSvg(iconName, isFolder ? 'folder' : 'file-text');
           } else {
             iconEl.textContent = iconName;
             iconEl.classList.add('is-emoji');
@@ -6468,7 +6525,10 @@ class AstrolabePlugin extends Plugin {
           else contentEl.style.removeProperty('color');
         }
       });
-    });
+    } finally {
+      this._mutatingDom = false;
+      if (this.observer) this.observer.takeRecords();
+    }
   }
 
   openFileIconPicker(file) {

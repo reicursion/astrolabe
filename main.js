@@ -1,7 +1,7 @@
 /* Astrolabe — Native Interactive Case & Table Widgets + Floating Toolbar */
 'use strict';
 
-const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, MarkdownRenderChild, MarkdownRenderer, Component, Menu, Notice, setIcon, requestUrl, TextFileView, normalizePath } = require('obsidian');
+const { Plugin, PluginSettingTab, Setting, Modal, ItemView, MarkdownView, MarkdownRenderChild, MarkdownRenderer, Component, Menu, Notice, setIcon, requestUrl, TextFileView, normalizePath } = require('obsidian');
 
 const CALLOUT_TYPES = [
   { id: 'note',      label: 'Note',      color: '#6d83b0' },
@@ -97,6 +97,7 @@ const TOOLBAR_TOOLS = [
   { id: 'inline-code',   group: 'format',    label: 'Inline Code',      icon: 'code',          desc: 'Inline code (`text`)' },
   { id: 'clear-format',  group: 'format',    label: 'Clear Formatting', icon: 'eraser',        desc: 'Strip bold, highlight, underline & color tags' },
   { id: 'format-style',  group: 'format',    label: 'Format with My Style', icon: 'wand-sparkles', desc: 'Format note, selection, or pasted block to match your learned style' },
+  { id: 'ai-sidebar',    group: 'format',    label: 'AI Study Sidebar', icon: 'bot',           desc: 'Open the Astrolabe AI Study & Revision Sidebar' },
 
   // Colors & Highlights
   { id: 'text-color',    group: 'color',     label: 'Text Color',       icon: 'baseline',      desc: 'Apply or clear text color' },
@@ -6139,6 +6140,7 @@ class AstrolabePlugin extends Plugin {
 
     this.registerView(BOARD_VIEW_TYPE, (leaf) => new AstrolabeBoardView(leaf, this));
     this.registerExtensions(['board'], BOARD_VIEW_TYPE);
+    this.registerView(AI_SIDEBAR_VIEW_TYPE, (leaf) => new AstrolabeAiSidebarView(leaf, this));
 
     for (const lang of ['astrolabe-dsm', 'aster-dsm', 'dsm']) {
       this.registerMarkdownCodeBlockProcessor(lang, (source, el, ctx) => {
@@ -6157,6 +6159,17 @@ class AstrolabePlugin extends Plugin {
       this.updateBarVisibility();
       this.positionStudioBar();
       new Notice(this.data.showBar ? 'Astrolabe toolbar shown' : 'Astrolabe toolbar hidden');
+    });
+
+    // Ribbon button opens Astrolabe AI Study & Revision Sidebar
+    this.addRibbonIcon('bot', 'Open Astrolabe AI Study Sidebar', () => {
+      this.openAiSidebar();
+    });
+
+    this.addCommand({
+      id: 'open-ai-sidebar',
+      name: 'Open Astrolabe AI Study Sidebar',
+      callback: () => this.openAiSidebar()
     });
 
     this.addCommand({
@@ -7029,6 +7042,120 @@ class AstrolabePlugin extends Plugin {
     return output;
   }
 
+  async openAiSidebar() {
+    const existing = this.app.workspace.getLeavesOfType(AI_SIDEBAR_VIEW_TYPE);
+    if (existing.length > 0) {
+      this.app.workspace.revealLeaf(existing[0]);
+      return existing[0];
+    }
+    const leaf = this.app.workspace.getRightLeaf(false);
+    if (!leaf) return null;
+    await leaf.setViewState({ type: AI_SIDEBAR_VIEW_TYPE, active: true });
+    this.app.workspace.revealLeaf(leaf);
+    return leaf;
+  }
+
+  async chatWithAI(messages, opts) {
+    const options = opts || {};
+    const ai = this.data.aiPolish || DEFAULT_AI_POLISH;
+    const provider = ai.provider || 'gemini';
+    const apiKey = (ai.apiKey || '').trim();
+    const model = (ai.model || (provider === 'gemini' ? 'gemini-3.8-flash' : 'gpt-4o-mini')).trim();
+    const baseUrl = (ai.baseUrl || 'https://api.openai.com/v1').trim().replace(/\/+$/, '');
+
+    const isLocalOllama = provider === 'openai-compatible' && /^https?:\/\/(localhost|127\.0\.0\.1)\b/i.test(baseUrl);
+    if (!apiKey && !isLocalOllama) {
+      throw new Error('Add your API key in Settings → Astrolabe → Optional AI Polish to use the AI Sidebar.');
+    }
+
+    const pinnedExcerpts = await this.readPinnedNoteExcerpts();
+    const sl = this.data.styleLearner || DEFAULT_STYLE_LEARNER;
+    const sep = (sl.rules && sl.rules.normalizeSep === 'dash') ? '-' : '→';
+    const sysLines = [
+      'You are Astrolabe AI, a warm, concise, and sharp academic study & note-revision assistant inside Obsidian.',
+      '',
+      'CORE BEHAVIORS:',
+      `- When shortening, revising, or formatting notes, match the user's personal Obsidian style: clean bullet outlines, **Term** ${sep} explanation lead-ins, **bold** for key concepts, ***bold-italic*** sparingly for core takeaways, Unicode arrows (→, ←), and compact callouts (> [!example], > [!important], > [!formula], > [!note]).`,
+      '- When explaining something the user does not understand, give a clear, friendly ELI5-style step-by-step explanation with a concrete real-world example.',
+      '- When quizzing, provide concise active-recall questions with clear answers.',
+      '- Preserve all factual accuracy and keep LaTeX ($...$, $$...$$) and Markdown clean. Output clean Markdown ready to insert directly into Obsidian.'
+    ];
+
+    if (pinnedExcerpts.length > 0) {
+      sysLines.push('', 'USER STYLE REFERENCE EXCERPT (match this rhythm when writing notes):');
+      sysLines.push(pinnedExcerpts[0].snippet.slice(0, 650));
+    }
+
+    if (options.contextText && options.contextText.trim()) {
+      const capped = options.contextText.trim().slice(0, 18000);
+      const label = options.contextLabel || 'Active Note';
+      sysLines.push('', `ATTACHED NOTE CONTEXT (${label}):`, '```markdown', capped, '```');
+    }
+
+    const systemPrompt = sysLines.join('\n');
+    const cleanMsgs = (Array.isArray(messages) ? messages : [])
+      .filter(m => m && (m.role === 'user' || m.role === 'assistant') && m.content)
+      .slice(-16);
+
+    let output = '';
+    if (provider === 'gemini') {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const contents = cleanMsgs.map(m => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content }]
+      }));
+      const resp = await requestUrl({
+        url,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents,
+          generationConfig: { temperature: 0.35 }
+        }),
+        throw: false
+      });
+      if (resp.status >= 400) {
+        const msg = (resp.json && resp.json.error && resp.json.error.message) || `Gemini API error (${resp.status})`;
+        throw new Error(msg);
+      }
+      const cands = resp.json && resp.json.candidates;
+      output = (cands && cands[0] && cands[0].content && cands[0].content.parts)
+        ? cands[0].content.parts.map(p => p.text || '').join('')
+        : '';
+    } else {
+      const headers = { 'Content-Type': 'application/json' };
+      if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+      const apiMsgs = [{ role: 'system', content: systemPrompt }].concat(
+        cleanMsgs.map(m => ({ role: m.role, content: m.content }))
+      );
+      const resp = await requestUrl({
+        url: `${baseUrl}/chat/completions`,
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model,
+          temperature: 0.35,
+          messages: apiMsgs
+        }),
+        throw: false
+      });
+      if (resp.status >= 400) {
+        const msg = (resp.json && resp.json.error && resp.json.error.message) || `API error (${resp.status})`;
+        throw new Error(msg);
+      }
+      const choices = resp.json && resp.json.choices;
+      output = (choices && choices[0] && choices[0].message && choices[0].message.content) || '';
+    }
+
+    output = output.trim();
+    if (!output) throw new Error('AI returned an empty response.');
+    return output;
+  }
+
   openFormatStyleModal() {
     const mv = this.getActiveMarkdownView();
     if (!mv || !mv.editor) {
@@ -7145,7 +7272,8 @@ class AstrolabePlugin extends Plugin {
             'pencil-ruler': 'pen-tool',
             'clipboard-list': 'list-checks',
             'square-sigma': 'braces',
-            'wand-sparkles': 'wand-2'
+            'wand-sparkles': 'wand-2',
+            'bot': 'sparkles'
           };
           if (altIcons[tool.icon]) setIcon(iconWrap, altIcons[tool.icon]);
         }
@@ -7156,7 +7284,8 @@ class AstrolabePlugin extends Plugin {
             'math-block': '∑',
             'inline-math': 'fx',
             'clear-format': 'Tx',
-            'format-style': '✦'
+            'format-style': '✦',
+            'ai-sidebar': 'AI'
           };
           iconWrap.textContent = fallbacks[tool.id] || tool.label.slice(0, 2);
           iconWrap.classList.add('is-text-glyph');
@@ -7340,6 +7469,7 @@ class AstrolabePlugin extends Plugin {
       case 'link':          return this.insertMarkdownLink();
       case 'clear-format':  return this.clearFormatting();
       case 'format-style':  return this.openFormatStyleModal();
+      case 'ai-sidebar':    return this.openAiSidebar();
       case 'text-color':    return this.openTextColorPopover(anchorEl);
       case 'bg-color':      return this.openBgColorPopover(anchorEl);
       case 'headings':      return this.openHeadingsPopover(anchorEl);
@@ -9704,6 +9834,362 @@ class AstrolabeFormatModal extends Modal {
       if (typeof this.onApply === 'function') this.onApply(activeOutput);
       this.close();
     });
+  }
+}
+
+// ===========================================================================
+// Astrolabe AI Study & Revision Sidebar (Right-Pane ItemView)
+// ===========================================================================
+
+const AI_SIDEBAR_VIEW_TYPE = 'astrolabe-ai-sidebar';
+
+class AstrolabeAiSidebarView extends ItemView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+    this.messages = []; // { role: 'user'|'assistant', content: string }
+    this.attachContext = true;
+    this.loading = false;
+    this.loadingStartMs = 0;
+    this.loadingTimer = null;
+    this.fetchingModels = false;
+    this.error = null;
+    this.renderComp = new Component();
+    this.draft = '';
+  }
+
+  getViewType() { return AI_SIDEBAR_VIEW_TYPE; }
+  getDisplayText() { return 'Astrolabe AI'; }
+  getIcon() { return 'bot'; }
+
+  async onOpen() {
+    this.renderComp.load();
+    this.contentEl.empty();
+    this.contentEl.addClass('aster-ai-sidebar');
+
+    this.registerEvent(this.app.workspace.on('active-leaf-change', () => this.refreshContextPill()));
+    this.registerDomEvent(document, 'selectionchange', () => this.refreshContextPill());
+    this.render();
+  }
+
+  async onClose() {
+    this.stopLoadingTimer();
+    this.renderComp.unload();
+    this.contentEl.empty();
+  }
+
+  stopLoadingTimer() {
+    if (this.loadingTimer) {
+      window.clearInterval(this.loadingTimer);
+      this.loadingTimer = null;
+    }
+  }
+
+  getActiveContextInfo() {
+    const mv = this.plugin.getActiveMarkdownView();
+    if (!mv || !mv.editor) return null;
+    const name = (mv.file && mv.file.basename) || 'Active Note';
+    const sel = mv.editor.getSelection();
+    if (sel && sel.trim()) {
+      return { name, isSelection: true, text: sel, label: `${name} (Selected text)`, path: (mv.file && mv.file.path) || '' };
+    }
+    const full = mv.editor.getValue();
+    return { name, isSelection: false, text: full, label: `${name} (Full note)`, path: (mv.file && mv.file.path) || '' };
+  }
+
+  refreshContextPill() {
+    if (!this.ctxLabelEl || !this.ctxPillEl) return;
+    const info = this.getActiveContextInfo();
+    if (!this.attachContext) {
+      this.ctxLabelEl.textContent = 'Paste-only (no note attached)';
+      this.ctxPillEl.classList.remove('is-on');
+    } else if (info) {
+      this.ctxLabelEl.textContent = `${info.name} · ${info.isSelection ? 'Selection' : 'Full note'}`;
+      this.ctxPillEl.classList.add('is-on');
+    } else {
+      this.ctxLabelEl.textContent = 'No active Markdown note';
+      this.ctxPillEl.classList.remove('is-on');
+    }
+  }
+
+  insertReplyIntoEditor(text, replaceSelection) {
+    const mv = this.plugin.getActiveMarkdownView();
+    if (!mv || !mv.editor) {
+      new Notice('Open a Markdown note first to insert text.');
+      return;
+    }
+    const editor = mv.editor;
+    if (replaceSelection && editor.getSelection()) {
+      editor.replaceSelection(text);
+      new Notice('Replaced selection (Ctrl+Z to undo).');
+    } else {
+      editor.replaceSelection(text);
+      new Notice('Inserted at cursor (Ctrl+Z to undo).');
+    }
+  }
+
+  async saveChatToNote() {
+    if (!this.messages.length) {
+      new Notice('No chat messages to save yet.');
+      return;
+    }
+    const mv = this.plugin.getActiveMarkdownView();
+    const folder = (mv && mv.file && mv.file.parent && mv.file.parent.path !== '/') ? mv.file.parent.path : '';
+    const now = new Date();
+    const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+    const baseName = `AI Study Chat ${stamp}`;
+    const rawPath = folder ? `${folder}/${baseName}.md` : `${baseName}.md`;
+    const filePath = normalizePath(rawPath);
+
+    const lines = [`# ${baseName}`, ''];
+    for (const m of this.messages) {
+      lines.push(m.role === 'user' ? '## You' : '## ✦ Astrolabe AI', '', m.content, '');
+    }
+    try {
+      const created = await this.app.vault.create(filePath, lines.join('\n'));
+      new Notice(`Saved chat to ${created.path}`);
+    } catch (err) {
+      new Notice(err && err.message ? err.message : 'Could not save chat note.');
+    }
+  }
+
+  async sendPrompt(userText) {
+    const text = String(userText || '').trim();
+    if (!text || this.loading) return;
+
+    this.draft = '';
+    this.error = null;
+    this.messages.push({ role: 'user', content: text });
+    this.loading = true;
+    this.loadingStartMs = Date.now();
+    this.render();
+
+    this.stopLoadingTimer();
+    this.loadingTimer = window.setInterval(() => {
+      if (this.elapsedEl && this.loading) {
+        this.elapsedEl.textContent = `Thinking… ${((Date.now() - this.loadingStartMs) / 1000).toFixed(1)}s`;
+      }
+    }, 250);
+
+    try {
+      const ctx = this.attachContext ? this.getActiveContextInfo() : null;
+      const reply = await this.plugin.chatWithAI(this.messages, {
+        contextText: ctx ? ctx.text : '',
+        contextLabel: ctx ? ctx.label : ''
+      });
+      this.messages.push({ role: 'assistant', content: reply });
+    } catch (err) {
+      this.error = err && err.message ? err.message : String(err);
+    } finally {
+      this.stopLoadingTimer();
+      this.loading = false;
+      this.render();
+    }
+  }
+
+  runQuickAction(kind) {
+    if (this.loading) return;
+    const pasted = (this.inputEl && this.inputEl.value || this.draft || '').trim();
+    const ctx = this.attachContext ? this.getActiveContextInfo() : null;
+    const hasInput = !!pasted;
+
+    if (!hasInput && (!ctx || !ctx.text.trim())) {
+      new Notice('Paste text into the box or open/select text in a note first.');
+      return;
+    }
+
+    let prompt = '';
+    if (kind === 'shorten') {
+      prompt = hasInput
+        ? `Shorten and condense the following text into crisp, exam-ready bullets in my note style (keep all key facts):\n\n${pasted}`
+        : `Shorten and condense the attached ${ctx.isSelection ? 'selection' : 'note'} into crisp, exam-ready bullets in my note style (keep all key facts).`;
+    } else if (kind === 'eli5') {
+      prompt = hasInput
+        ? `Explain this clearly step-by-step (ELI5 style) with a concrete real-world example:\n\n${pasted}`
+        : `Explain the attached ${ctx.isSelection ? 'selection' : 'note'} clearly step-by-step (ELI5 style) with a concrete real-world example.`;
+    } else if (kind === 'style') {
+      prompt = hasInput
+        ? `Reformat the following text into my personal Obsidian note style (headings, **Term** → explanation bullets, compact callouts where helpful):\n\n${pasted}`
+        : `Reformat the attached ${ctx.isSelection ? 'selection' : 'note'} into my personal Obsidian note style.`;
+    } else if (kind === 'quiz') {
+      prompt = hasInput
+        ? `Create 5 concise active-recall quiz questions (with short answers underneath) based on this text:\n\n${pasted}`
+        : `Create 5 concise active-recall quiz questions (with short answers underneath) based on the attached ${ctx.isSelection ? 'selection' : 'note'}.`;
+    }
+    this.sendPrompt(prompt);
+  }
+
+  render() {
+    const { contentEl } = this;
+    contentEl.empty();
+
+    const aiCfg = this.plugin.data.aiPolish || DEFAULT_AI_POLISH;
+
+    // 1. Header with inline Model Selector + Refresh + Save + Clear
+    const head = contentEl.createDiv({ cls: 'aster-ai-head' });
+    const headTop = head.createDiv({ cls: 'aster-ai-head-row' });
+    headTop.createSpan({ cls: 'aster-ai-title', text: '✦ Astrolabe AI' });
+
+    const headBtns = headTop.createDiv({ cls: 'aster-ai-head-btns' });
+    const saveBtn = headBtns.createEl('button', { type: 'button', cls: 'aster-ai-tiny-btn', text: 'Save', attr: { title: 'Save chat as a Markdown note' } });
+    saveBtn.disabled = !this.messages.length;
+    saveBtn.addEventListener('click', () => this.saveChatToNote());
+
+    const clearBtn = headBtns.createEl('button', { type: 'button', cls: 'aster-ai-tiny-btn', text: 'Clear', attr: { title: 'Clear chat history' } });
+    clearBtn.disabled = !this.messages.length && !this.error;
+    clearBtn.addEventListener('click', () => {
+      this.messages = [];
+      this.error = null;
+      this.render();
+    });
+
+    const modelRow = head.createDiv({ cls: 'aster-ai-model-row' });
+    const fallbackModels = aiCfg.provider === 'gemini'
+      ? ['gemini-2.5-flash', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro', 'gemini-3.1-pro-preview']
+      : ['gpt-4o-mini', 'gpt-4o', 'llama3.1'];
+    const cached = Array.isArray(aiCfg.cachedModels) && aiCfg.cachedModels.length ? aiCfg.cachedModels : fallbackModels;
+    const modelList = Array.from(new Set([aiCfg.model, ...cached].filter(Boolean)));
+
+    const sel = modelRow.createEl('select', { cls: 'aster-ai-model-select', attr: { title: 'Switch AI model' } });
+    for (const m of modelList) {
+      const opt = sel.createEl('option', { value: m, text: m });
+      if (m === aiCfg.model) opt.selected = true;
+    }
+    sel.addEventListener('change', async () => {
+      aiCfg.model = sel.value;
+      this.error = null;
+      await this.plugin.saveData(this.plugin.data);
+      this.render();
+    });
+
+    const refBtn = modelRow.createEl('button', {
+      type: 'button',
+      cls: 'aster-sm-mini-btn',
+      text: this.fetchingModels ? '…' : '↻',
+      attr: { title: 'Fetch available models from your API key' }
+    });
+    refBtn.disabled = this.fetchingModels;
+    refBtn.addEventListener('click', async () => {
+      this.fetchingModels = true;
+      this.error = null;
+      this.render();
+      try {
+        const models = await this.plugin.fetchAvailableAiModels();
+        if (models.length > 0) {
+          aiCfg.cachedModels = models;
+          if (!models.includes(aiCfg.model)) aiCfg.model = models[0];
+          await this.plugin.saveData(this.plugin.data);
+          new Notice(`Loaded ${models.length} models.`);
+        }
+      } catch (err) {
+        this.error = err && err.message ? err.message : 'Failed to fetch models.';
+      } finally {
+        this.fetchingModels = false;
+        this.render();
+      }
+    });
+
+    // 2. Context Pill Bar
+    const ctxRow = contentEl.createDiv({ cls: 'aster-ai-ctx-row' });
+    this.ctxPillEl = ctxRow.createEl('button', { type: 'button', cls: 'aster-ai-ctx-pill', attr: { title: 'Toggle attaching your active note / selection' } });
+    this.ctxPillEl.createSpan({ text: '📄' });
+    this.ctxLabelEl = this.ctxPillEl.createSpan();
+    this.ctxPillEl.addEventListener('click', () => {
+      this.attachContext = !this.attachContext;
+      this.refreshContextPill();
+    });
+    this.refreshContextPill();
+
+    // 3. Message Feed
+    const feed = contentEl.createDiv({ cls: 'aster-ai-feed' });
+    const mv = this.plugin.getActiveMarkdownView();
+    const sourcePath = (mv && mv.file && mv.file.path) || '';
+
+    if (this.messages.length === 0 && !this.loading) {
+      const empty = feed.createDiv({ cls: 'aster-ai-empty' });
+      empty.createDiv({ cls: 'aster-ai-empty-title', text: 'Paste text to shorten, or ask anything about your notes' });
+      empty.createDiv({
+        cls: 'aster-ai-empty-desc',
+        text: 'Select text in your note or paste a block below, then click Shorten, Explain (ELI5), My Note Style, or Quiz Me.'
+      });
+    } else {
+      for (const msg of this.messages) {
+        if (msg.role === 'user') {
+          const row = feed.createDiv({ cls: 'aster-ai-msg is-user' });
+          row.createDiv({ cls: 'aster-ai-bubble', text: msg.content });
+        } else {
+          const card = feed.createDiv({ cls: 'aster-ai-msg is-ai' });
+          const body = card.createDiv({ cls: 'aster-ai-md markdown-rendered' });
+          MarkdownRenderer.render(this.app, msg.content, body, sourcePath, this.renderComp);
+
+          const actions = card.createDiv({ cls: 'aster-ai-reply-actions' });
+          const insBtn = actions.createEl('button', { type: 'button', cls: 'aster-ai-act-btn', text: 'Insert at Cursor' });
+          insBtn.addEventListener('click', () => this.insertReplyIntoEditor(msg.content, false));
+
+          const repBtn = actions.createEl('button', { type: 'button', cls: 'aster-ai-act-btn', text: 'Replace Selection' });
+          repBtn.addEventListener('click', () => this.insertReplyIntoEditor(msg.content, true));
+
+          const cpBtn = actions.createEl('button', { type: 'button', cls: 'aster-ai-act-btn', text: 'Copy' });
+          cpBtn.addEventListener('click', () => {
+            if (navigator.clipboard) navigator.clipboard.writeText(msg.content).catch(() => {});
+            new Notice('Copied reply to clipboard.');
+          });
+        }
+      }
+    }
+
+    this.elapsedEl = null;
+    if (this.loading) {
+      const loadBox = feed.createDiv({ cls: 'aster-ai-loading' });
+      this.elapsedEl = loadBox.createSpan({ text: `Thinking… ${((Date.now() - this.loadingStartMs) / 1000).toFixed(1)}s` });
+      const bar = loadBox.createDiv({ cls: 'aster-sm-prog-track' });
+      bar.createDiv({ cls: 'aster-ai-indet' });
+    }
+
+    if (this.error) {
+      const errEl = feed.createDiv({ cls: 'aster-sm-error', text: this.error });
+      errEl.setAttribute('role', 'alert');
+    }
+
+    window.requestAnimationFrame(() => { feed.scrollTop = feed.scrollHeight; });
+
+    // 4. Quick Action Chips + Input Composer
+    const comp = contentEl.createDiv({ cls: 'aster-ai-composer' });
+    const chips = comp.createDiv({ cls: 'aster-ai-chips' });
+    for (const ch of [
+      { id: 'shorten', label: '✂ Shorten' },
+      { id: 'eli5',    label: '💡 Explain (ELI5)' },
+      { id: 'style',   label: '✦ My Note Style' },
+      { id: 'quiz',    label: '📝 Quiz Me' }
+    ]) {
+      const b = chips.createEl('button', { type: 'button', cls: 'aster-sm-rule-pill', text: ch.label });
+      b.disabled = this.loading;
+      b.addEventListener('click', () => this.runQuickAction(ch.id));
+    }
+
+    const inputRow = comp.createDiv({ cls: 'aster-ai-input-row' });
+    const ta = inputRow.createEl('textarea', {
+      cls: 'aster-ai-textarea',
+      attr: { rows: '2', placeholder: 'Paste text to shorten/revise or ask a question… (Enter to send)' }
+    });
+    this.inputEl = ta;
+    ta.value = this.draft || '';
+    ta.disabled = this.loading;
+    ta.addEventListener('input', () => { this.draft = ta.value; });
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        this.sendPrompt(ta.value);
+      }
+    });
+
+    const sendBtn = inputRow.createEl('button', {
+      type: 'button',
+      cls: 'aster-sm-btn is-primary aster-ai-send',
+      text: this.loading ? '…' : 'Send'
+    });
+    sendBtn.disabled = this.loading;
+    sendBtn.addEventListener('click', () => this.sendPrompt(ta.value));
   }
 }
 

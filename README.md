@@ -11,8 +11,10 @@ Designed to harmonize seamlessly with the [Aster](https://github.com/aster-theme
   - Drag column borders freely to resize column percentages with a live split indicator.
   - Hover controls for `+ Add row`, `+ Add column`, and per-row / per-column delete (`×`).
   - Collapsible `✦ Adjust` panel directly underneath each widget for header highlight modes, alternating row shading, and quick column split presets.
-- **Floating Visual Toolbar**
-  - Auto-docks snugly below [Editing Toolbar](https://github.com/PKM-er/obsidian-editing-toolbar) when present (or top-center of the active note).
+- **Customizable Floating Toolbar (Zero Clutter)**
+  - Unified pill bar combining Astrolabe blocks (`Callout`, `Case`, `Table`, `Columns`) with selectable editing tools (Bold, Italic, Underline, Strikethrough, Highlight, Superscript, Subscript, Text/Highlight Colors, Headings, Lists, Checklist, Blockquote, Inline/Block LaTeX Math, Alignment, Wikilinks, Clear Formatting, and more).
+  - Click the sliders (`⚙`) button on the bar for instant live toggling, Glass/Solid style, Top/Bottom placement, and presets (`Academic Minimal`, `Astrolabe Only`, `Full Study Kit`), or open **Settings → Astrolabe** to toggle and reorder buttons.
+  - Inline formatting buttons work in both standard Markdown notes and inside interactive Astrolabe table cells & case summaries.
   - Toggleable from the left ribbon `✦` icon or command palette (`Toggle Astrolabe floating toolbar`).
 - **Direct Slash Commands (`/`)**
   - Quick commands for 32 callout types, plus interactive Case cards, interactive Tables, and `[!multi-column]` side-by-side layouts.

@@ -1,7 +1,7 @@
 /* Astrolabe — Native Interactive Case & Table Widgets + Floating Toolbar */
 'use strict';
 
-const { Plugin, MarkdownView, MarkdownRenderChild, MarkdownRenderer, Component, Menu, Notice } = require('obsidian');
+const { Plugin, PluginSettingTab, Setting, MarkdownView, MarkdownRenderChild, MarkdownRenderer, Component, Menu, Notice, setIcon } = require('obsidian');
 
 const CALLOUT_TYPES = [
   { id: 'note',      label: 'Note',      color: '#6d83b0' },
@@ -62,6 +62,117 @@ const CALLOUT_RE = /^(\s*>\s*)\[!([a-zA-Z0-9_-]+)(?:\|([^\]]*))?\]([+-])?(.*)$/;
 
 const CASE_SVG  = '<svg viewBox="0 0 24 24"><path d="M3 8h18v12H3zM9 8V5h6v3M3 13h18M12 12v2"/></svg>';
 const TABLE_SVG = '<svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M10 10v9"/></svg>';
+
+// ===========================================================================
+// Customizable Editing Toolbar Catalog, Presets & Palettes
+// ===========================================================================
+
+const TOOLBAR_GROUPS = [
+  { id: 'blocks',    label: 'Astrolabe Blocks' },
+  { id: 'format',    label: 'Text Formatting' },
+  { id: 'color',     label: 'Colors & Highlights' },
+  { id: 'structure', label: 'Lists, Math & Structure' }
+];
+
+const TOOLBAR_TOOLS = [
+  // Astrolabe Blocks
+  { id: 'callout',       group: 'blocks',    label: 'Callout',          pillText: '✦ Callout', icon: 'sparkles',       desc: 'Insert any of 32 styled callouts' },
+  { id: 'case',          group: 'blocks',    label: 'Case',             pillText: 'Case',      icon: 'briefcase',      desc: 'Insert interactive Case study card' },
+  { id: 'table',         group: 'blocks',    label: 'Table',            pillText: 'Table',     icon: 'table',          desc: 'Insert interactive resizable Table' },
+  { id: 'columns',       group: 'blocks',    label: 'Columns',          pillText: 'Columns',   icon: 'columns-2',      desc: 'Insert side-by-side [!multi-column] cards' },
+
+  // Text Formatting
+  { id: 'bold',          group: 'format',    label: 'Bold',             icon: 'bold',          desc: 'Bold (**text**)' },
+  { id: 'italic',        group: 'format',    label: 'Italic',           icon: 'italic',        desc: 'Italic (*text*)' },
+  { id: 'underline',     group: 'format',    label: 'Underline',        icon: 'underline',     desc: 'Underline (<u>text</u>)' },
+  { id: 'strikethrough', group: 'format',    label: 'Strikethrough',    icon: 'strikethrough', desc: 'Strikethrough (~~text~~)' },
+  { id: 'highlight',     group: 'format',    label: 'Highlight',        icon: 'highlighter',   desc: 'Markdown highlight (==text==)' },
+  { id: 'superscript',   group: 'format',    label: 'Superscript',      icon: 'superscript',   desc: 'Superscript (<sup>text</sup>)' },
+  { id: 'subscript',     group: 'format',    label: 'Subscript',        icon: 'subscript',     desc: 'Subscript (<sub>text</sub>)' },
+  { id: 'inline-code',   group: 'format',    label: 'Inline Code',      icon: 'code',          desc: 'Inline code (`text`)' },
+  { id: 'clear-format',  group: 'format',    label: 'Clear Formatting', icon: 'eraser',        desc: 'Strip bold, highlight, underline & color tags' },
+
+  // Colors & Highlights
+  { id: 'text-color',    group: 'color',     label: 'Text Color',       icon: 'baseline',      desc: 'Apply or clear text color' },
+  { id: 'bg-color',      group: 'color',     label: 'Highlight Color',  icon: 'paint-bucket',  desc: 'Apply soft pastel highlight color' },
+
+  // Lists, Math & Structure
+  { id: 'headings',      group: 'structure', label: 'Headings',         icon: 'heading',       desc: 'Switch between H1–H4 and Paragraph' },
+  { id: 'bullet-list',   group: 'structure', label: 'Bullet List',      icon: 'list',          desc: 'Toggle bullet list (- )' },
+  { id: 'numbered-list', group: 'structure', label: 'Numbered List',    icon: 'list-ordered',  desc: 'Toggle numbered list (1. )' },
+  { id: 'checklist',     group: 'structure', label: 'Checklist',        icon: 'list-checks',   desc: 'Toggle task checklist (- [ ] )' },
+  { id: 'blockquote',    group: 'structure', label: 'Blockquote',       icon: 'text-quote',    desc: 'Toggle blockquote (> )' },
+  { id: 'inline-math',   group: 'structure', label: 'Inline Math',      icon: 'sigma',         desc: 'Wrap inline LaTeX ($...$)' },
+  { id: 'math-block',    group: 'structure', label: 'Math Block',       icon: 'square-sigma',  desc: 'Insert display LaTeX block ($$...$$)' },
+  { id: 'align',         group: 'structure', label: 'Text Alignment',   icon: 'align-left',    desc: 'Left, Center, Right, or Justify text' },
+  { id: 'wikilink',      group: 'structure', label: 'Wikilink',         icon: 'link-2',        desc: 'Wrap as internal [[Wikilink]]' },
+  { id: 'link',          group: 'structure', label: 'Link',             icon: 'link',          desc: 'Insert Markdown [link](url)' },
+  { id: 'divider',       group: 'structure', label: 'Divider',          icon: 'minus',         desc: 'Insert horizontal rule (---)' },
+  { id: 'code-block',    group: 'structure', label: 'Code Block',       icon: 'file-code',     desc: 'Insert fenced code block' }
+];
+
+const TOOLBAR_TOOL_MAP = new Map(TOOLBAR_TOOLS.map(t => [t.id, t]));
+
+const DEFAULT_TOOLBAR_ITEMS = [
+  'callout', 'case', 'table', 'columns',
+  'bold', 'italic', 'underline', 'highlight',
+  'text-color', 'bg-color',
+  'checklist', 'inline-math'
+];
+
+const TOOLBAR_PRESETS = [
+  {
+    id: 'academic',
+    label: 'Academic Minimal',
+    items: DEFAULT_TOOLBAR_ITEMS.slice()
+  },
+  {
+    id: 'blocks',
+    label: 'Astrolabe Only',
+    items: ['callout', 'case', 'table', 'columns']
+  },
+  {
+    id: 'study-full',
+    label: 'Full Study Kit',
+    items: [
+      'callout', 'case', 'table', 'columns',
+      'bold', 'italic', 'underline', 'strikethrough', 'highlight', 'superscript', 'subscript', 'inline-code',
+      'text-color', 'bg-color',
+      'headings', 'bullet-list', 'numbered-list', 'checklist', 'blockquote',
+      'inline-math', 'math-block', 'align', 'wikilink', 'divider', 'clear-format'
+    ]
+  }
+];
+
+const TEXT_COLOR_SWATCHES = [
+  { label: 'Rose',   value: '#b56178' },
+  { label: 'Red',    value: '#d44c47' },
+  { label: 'Coral',  value: '#cf7020' },
+  { label: 'Amber',  value: '#c79244' },
+  { label: 'Sage',   value: '#448361' },
+  { label: 'Teal',   value: '#458a85' },
+  { label: 'Cobalt', value: '#5d87a4' },
+  { label: 'Plum',   value: '#8a74b8' },
+  { label: 'Muted',  value: '#85837d' }
+];
+
+const BG_COLOR_SWATCHES = [
+  { label: 'Rose',     value: 'rgba(214, 134, 158, 0.34)' },
+  { label: 'Peach',    value: 'rgba(235, 165, 118, 0.34)' },
+  { label: 'Butter',   value: 'rgba(240, 210, 115, 0.36)' },
+  { label: 'Mint',     value: 'rgba(122, 194, 154, 0.32)' },
+  { label: 'Sky',      value: 'rgba(130, 178, 218, 0.34)' },
+  { label: 'Lavender', value: 'rgba(170, 148, 214, 0.34)' }
+];
+
+const DEFAULT_SETTINGS = {
+  showBar: true,
+  toolbarStyle: 'glass',
+  toolbarPosition: 'top',
+  toolbarItems: DEFAULT_TOOLBAR_ITEMS.slice(),
+  lastTextColor: '#b56178',
+  lastBgColor: 'rgba(214, 134, 158, 0.34)'
+};
 
 function parseCalloutLine(line) {
   const m = CALLOUT_RE.exec(line);
@@ -1149,12 +1260,20 @@ class AstrolabePlugin extends Plugin {
   async onload() {
     this._writeChain = Promise.resolve();
     this.lastMarkdownView = null;
-    this.data = Object.assign({ showBar: true }, await this.loadData());
+    const saved = await this.loadData();
+    this.data = Object.assign({}, DEFAULT_SETTINGS, saved || {});
+    if (!Array.isArray(this.data.toolbarItems)) {
+      this.data.toolbarItems = DEFAULT_TOOLBAR_ITEMS.slice();
+    } else {
+      this.data.toolbarItems = this.data.toolbarItems.filter(id => TOOLBAR_TOOL_MAP.has(id));
+    }
     this.popoverEl = null;
     this.barEl = null;
     this.contextBtnEl = null;
     this.observer = null;
     this.openAdjustKeys = new Set();
+
+    this.addSettingTab(new AstrolabeSettingTab(this.app, this));
 
     // Register Native Interactive Code Block Processors (supports both astrolabe-* and aster-* fences)
     for (const lang of ['astrolabe-case', 'aster-case']) {
@@ -1194,6 +1313,20 @@ class AstrolabePlugin extends Plugin {
         this.saveData(this.data);
         this.updateBarVisibility();
         this.positionStudioBar();
+      }
+    });
+
+    this.addCommand({
+      id: 'customize-toolbar',
+      name: 'Customize Astrolabe toolbar buttons',
+      callback: () => {
+        if (!this.data.showBar) {
+          this.data.showBar = true;
+          this.saveData(this.data);
+          this.updateBarVisibility();
+          this.positionStudioBar();
+        }
+        this.openCustomizeToolbarPopover(this.customizeBtnEl || this.barEl);
       }
     });
 
@@ -1335,19 +1468,26 @@ class AstrolabePlugin extends Plugin {
   }
 
   // =========================================================================
-  // Floating Toolbar — Auto-Docked Directly Below Editing Toolbar
+  // Floating Toolbar — Customizable Editing + Astrolabe Block Pill Bar
   // =========================================================================
 
   buildFloatingBar() {
     const bar = document.createElement('div');
     bar.className = 'aster-studio-bar';
-    if (!this.data.showBar) bar.classList.add('is-hidden');
+    document.body.appendChild(bar);
+    this.barEl = bar;
+    this.rebuildToolbarItems();
+  }
 
-    const mkBtn = (label, cls, onClick) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'aster-studio-btn' + (cls ? ' ' + cls : '');
-      b.textContent = label;
+  rebuildToolbarItems() {
+    if (!this.barEl) return;
+    const bar = this.barEl;
+    bar.empty ? bar.empty() : (bar.innerHTML = '');
+    bar.classList.toggle('is-hidden', !this.data.showBar);
+    bar.classList.toggle('is-glass', this.data.toolbarStyle === 'glass');
+    bar.classList.toggle('is-bottom', this.data.toolbarPosition === 'bottom');
+
+    const guardButton = (b) => {
       b.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -1356,11 +1496,79 @@ class AstrolabePlugin extends Plugin {
         e.preventDefault();
         e.stopPropagation();
       });
+    };
+
+    const mkBtn = (label, cls, onClick, title) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'aster-studio-btn' + (cls ? ' ' + cls : '');
+      b.textContent = label;
+      if (title) b.setAttribute('aria-label', title);
+      guardButton(b);
       b.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        onClick(b);
+        onClick(b, e);
       });
+      return b;
+    };
+
+    const mkIconBtn = (tool, onClick, onRightClick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'aster-studio-btn is-tool-icon';
+      b.setAttribute('aria-label', tool.desc || tool.label);
+      b.title = tool.desc || tool.label;
+      guardButton(b);
+
+      if (tool.id === 'text-color') {
+        const iconSpan = document.createElement('span');
+        iconSpan.className = 'aster-color-glyph';
+        iconSpan.textContent = 'A';
+        const swatchBar = document.createElement('span');
+        swatchBar.className = 'aster-color-bar';
+        swatchBar.style.backgroundColor = this.data.lastTextColor || '#b56178';
+        b.appendChild(iconSpan);
+        b.appendChild(swatchBar);
+      } else if (tool.id === 'bg-color') {
+        const iconWrap = document.createElement('span');
+        iconWrap.className = 'aster-icon-slot';
+        setIcon(iconWrap, 'highlighter');
+        const swatchBar = document.createElement('span');
+        swatchBar.className = 'aster-color-bar';
+        swatchBar.style.backgroundColor = this.data.lastBgColor || 'rgba(214, 134, 158, 0.45)';
+        b.appendChild(iconWrap);
+        b.appendChild(swatchBar);
+      } else {
+        const iconWrap = document.createElement('span');
+        iconWrap.className = 'aster-icon-slot';
+        setIcon(iconWrap, tool.icon);
+        if (!iconWrap.querySelector('svg')) {
+          const fallbacks = {
+            'superscript': 'x²',
+            'subscript': 'x₂',
+            'math-block': '∑',
+            'inline-math': 'fx',
+            'clear-format': 'Tx'
+          };
+          iconWrap.textContent = fallbacks[tool.id] || tool.label.slice(0, 2);
+          iconWrap.classList.add('is-text-glyph');
+        }
+        b.appendChild(iconWrap);
+      }
+
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onClick(b, e);
+      });
+      if (onRightClick) {
+        b.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onRightClick(b, e);
+        });
+      }
       return b;
     };
 
@@ -1370,34 +1578,81 @@ class AstrolabePlugin extends Plugin {
       return s;
     };
 
-    this.contextBtnEl = mkBtn('✦ Adjust', 'is-primary', () => this.openContextInspector());
+    this.contextBtnEl = mkBtn('✦ Adjust', 'is-primary', () => this.openContextInspector(), 'Adjust block at cursor');
     this.contextBtnEl.style.display = 'none';
     this.contextSepEl = mkSep();
     this.contextSepEl.style.display = 'none';
-
     bar.appendChild(this.contextBtnEl);
     bar.appendChild(this.contextSepEl);
 
-    bar.appendChild(mkBtn('✦ Callout', '', (b) => this.openInsertCalloutPopover(b)));
-    bar.appendChild(mkBtn('Case', '', (b) => this.openInsertCasePopover(b)));
-    bar.appendChild(mkBtn('Table', '', (b) => this.openInsertTablePopover(b)));
-    bar.appendChild(mkBtn('Columns', '', (b) => this.openInsertColumnsPopover(b)));
-    bar.appendChild(mkSep());
+    const enabledIds = Array.isArray(this.data.toolbarItems) ? this.data.toolbarItems : DEFAULT_TOOLBAR_ITEMS;
+    let prevGroup = null;
+    for (const id of enabledIds) {
+      const tool = TOOLBAR_TOOL_MAP.get(id);
+      if (!tool) continue;
+      if (prevGroup && prevGroup !== tool.group) {
+        bar.appendChild(mkSep());
+      }
+      prevGroup = tool.group;
+
+      if (tool.pillText) {
+        bar.appendChild(mkBtn(tool.pillText, '', (b) => this.runToolbarTool(tool.id, b), tool.desc));
+      } else {
+        const rightClick =
+          tool.id === 'text-color' ? () => this.applyTextColor(this.data.lastTextColor) :
+          tool.id === 'bg-color'   ? () => this.applyBgColor(this.data.lastBgColor) :
+          null;
+        bar.appendChild(mkIconBtn(tool, (b) => this.runToolbarTool(tool.id, b), rightClick));
+      }
+    }
+
+    if (enabledIds.length > 0) bar.appendChild(mkSep());
+
+    // Quick-Customize button (pick & toggle toolbar buttons without clutter!)
+    const custBtn = document.createElement('button');
+    custBtn.type = 'button';
+    custBtn.className = 'aster-studio-btn is-icon-only';
+    custBtn.title = 'Customize Astrolabe toolbar';
+    custBtn.setAttribute('aria-label', 'Customize Astrolabe toolbar');
+    guardButton(custBtn);
+    const custIcon = document.createElement('span');
+    custIcon.className = 'aster-icon-slot';
+    setIcon(custIcon, 'sliders-horizontal');
+    custBtn.appendChild(custIcon);
+    custBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.openCustomizeToolbarPopover(custBtn);
+    });
+    this.customizeBtnEl = custBtn;
+    bar.appendChild(custBtn);
+
     bar.appendChild(mkBtn('×', 'is-icon-only', () => {
       this.data.showBar = false;
       this.saveData(this.data);
       this.updateBarVisibility();
       new Notice('Astrolabe bar hidden — click ✦ in the left ribbon to show again.');
-    }));
+    }, 'Hide toolbar'));
 
-    document.body.appendChild(bar);
-    this.barEl = bar;
+    this.refreshContextChip();
     this.positionStudioBar();
   }
 
   positionStudioBar() {
     if (!this.barEl || this.barEl.classList.contains('is-hidden')) return;
-    // Find ALL visible Editing Toolbar bars at the top and dock snugly below the lowest one!
+    const leaf = document.querySelector('.workspace-leaf.mod-active .view-content');
+    const lr = leaf ? leaf.getBoundingClientRect() : null;
+    const centerFallback = lr && lr.width > 120 ? `${Math.round(lr.left + lr.width / 2)}px` : '50%';
+
+    if (this.data.toolbarPosition === 'bottom') {
+      this.barEl.style.top = 'auto';
+      this.barEl.style.bottom = '36px';
+      this.barEl.style.left = centerFallback;
+      return;
+    }
+
+    this.barEl.style.bottom = 'auto';
+    // If Editing Toolbar is also enabled at top, dock snugly below it; otherwise top-center of active note!
     const bars = Array.from(document.querySelectorAll('#editingToolbarModalBar, #editingToolbarSecond'));
     let maxBottom = 0;
     let centerX = null;
@@ -1415,9 +1670,7 @@ class AstrolabePlugin extends Plugin {
       this.barEl.style.left = `${Math.round(centerX)}px`;
       return;
     }
-    const leaf = document.querySelector('.workspace-leaf.mod-active .view-content');
-    if (leaf) {
-      const lr = leaf.getBoundingClientRect();
+    if (lr && lr.width > 120) {
       this.barEl.style.top = `${Math.round(lr.top + 8)}px`;
       this.barEl.style.left = `${Math.round(lr.left + lr.width / 2)}px`;
     } else {
@@ -1429,6 +1682,568 @@ class AstrolabePlugin extends Plugin {
   updateBarVisibility() {
     if (!this.barEl) return;
     this.barEl.classList.toggle('is-hidden', !this.data.showBar);
+  }
+
+  // =========================================================================
+  // Smart Formatting Engine (Works in Editor AND Inside Interactive Widgets!)
+  // =========================================================================
+
+  runToolbarTool(id, anchorEl) {
+    switch (id) {
+      case 'callout':       return this.openInsertCalloutPopover(anchorEl);
+      case 'case':          return this.openInsertCasePopover(anchorEl);
+      case 'table':         return this.openInsertTablePopover(anchorEl);
+      case 'columns':       return this.openInsertColumnsPopover(anchorEl);
+      case 'bold':          return this.toggleWrap('**', '**');
+      case 'italic':        return this.toggleWrap('*', '*');
+      case 'underline':     return this.toggleWrap('<u>', '</u>');
+      case 'strikethrough': return this.toggleWrap('~~', '~~');
+      case 'highlight':     return this.toggleWrap('==', '==');
+      case 'superscript':   return this.toggleWrap('<sup>', '</sup>');
+      case 'subscript':     return this.toggleWrap('<sub>', '</sub>');
+      case 'inline-code':   return this.toggleWrap('`', '`');
+      case 'inline-math':   return this.toggleWrap('$', '$');
+      case 'wikilink':      return this.toggleWrap('[[', ']]');
+      case 'link':          return this.insertMarkdownLink();
+      case 'clear-format':  return this.clearFormatting();
+      case 'text-color':    return this.openTextColorPopover(anchorEl);
+      case 'bg-color':      return this.openBgColorPopover(anchorEl);
+      case 'headings':      return this.openHeadingsPopover(anchorEl);
+      case 'align':         return this.openAlignPopover(anchorEl);
+      case 'bullet-list':   return this.toggleLinePrefix('bullet');
+      case 'numbered-list': return this.toggleLinePrefix('numbered');
+      case 'checklist':     return this.toggleLinePrefix('checklist');
+      case 'blockquote':    return this.toggleLinePrefix('quote');
+      case 'math-block':    return this.insertFencedBlock('$$', '$$');
+      case 'code-block':    return this.insertFencedBlock('```', '```');
+      case 'divider':       return this.insertHorizontalDivider();
+    }
+  }
+
+  getActiveWidgetEditable() {
+    const el = document.activeElement;
+    if (el && el.isContentEditable && el.closest && el.closest('.aster-widget')) {
+      return el;
+    }
+    return null;
+  }
+
+  wrapEditableElementSelection(el, before, after) {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return false;
+    const range = sel.getRangeAt(0);
+    if (!el.contains(range.commonAncestorContainer)) return false;
+
+    const selected = range.toString();
+    let replacement;
+    let caretOffset;
+    if (selected && selected.startsWith(before) && selected.endsWith(after) && selected.length >= before.length + after.length) {
+      replacement = selected.slice(before.length, selected.length - after.length);
+      caretOffset = replacement.length;
+    } else {
+      replacement = before + selected + after;
+      caretOffset = selected ? replacement.length : before.length;
+    }
+
+    range.deleteContents();
+    const node = document.createTextNode(replacement);
+    range.insertNode(node);
+    const nextRange = document.createRange();
+    nextRange.setStart(node, caretOffset);
+    nextRange.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(nextRange);
+    return true;
+  }
+
+  toggleWrap(before, after) {
+    const cellEl = this.getActiveWidgetEditable();
+    if (cellEl) {
+      this.wrapEditableElementSelection(cellEl, before, after);
+      return;
+    }
+    const view = this.getActiveMarkdownView();
+    if (!view || !view.editor) {
+      new Notice('Open a Markdown note first.');
+      return;
+    }
+    const editor = view.editor;
+    const from = editor.getCursor('from');
+    const to = editor.getCursor('to');
+    const sel = editor.getSelection();
+
+    // Case 1: Selected text itself is wrapped -> unwrap
+    if (sel && sel.startsWith(before) && sel.endsWith(after) && sel.length >= before.length + after.length) {
+      const inner = sel.slice(before.length, sel.length - after.length);
+      editor.replaceSelection(inner);
+      editor.focus();
+      return;
+    }
+
+    // Case 2: Immediately surrounding text wraps selection -> unwrap
+    const fromLine = editor.getLine(from.line);
+    const toLine = editor.getLine(to.line);
+    const hasBefore = from.ch >= before.length && fromLine.slice(from.ch - before.length, from.ch) === before;
+    const hasAfter = toLine.slice(to.ch, to.ch + after.length) === after;
+    if (hasBefore && hasAfter) {
+      editor.replaceRange(
+        sel,
+        { line: from.line, ch: from.ch - before.length },
+        { line: to.line, ch: to.ch + after.length }
+      );
+      if (from.line === to.line) {
+        editor.setSelection(
+          { line: from.line, ch: from.ch - before.length },
+          { line: to.line, ch: to.ch - before.length }
+        );
+      }
+      editor.focus();
+      return;
+    }
+
+    // Case 3: Wrap selection (or insert delimiters and center cursor)
+    if (sel) {
+      editor.replaceSelection(before + sel + after);
+      if (from.line === to.line) {
+        editor.setSelection(
+          { line: from.line, ch: from.ch + before.length },
+          { line: to.line, ch: to.ch + before.length }
+        );
+      }
+    } else {
+      editor.replaceRange(before + after, from);
+      editor.setCursor({ line: from.line, ch: from.ch + before.length });
+    }
+    editor.focus();
+  }
+
+  toggleLinePrefix(kind) {
+    const view = this.getActiveMarkdownView();
+    if (!view || !view.editor) {
+      new Notice('Open a Markdown note first.');
+      return;
+    }
+    const editor = view.editor;
+    const from = editor.getCursor('from');
+    const to = editor.getCursor('to');
+
+    const patterns = {
+      bullet:    /^(\s*)-\s+(?!\[[ xX]\])/,
+      numbered:  /^(\s*)\d+\.\s+/,
+      checklist: /^(\s*)-\s+\[[ xX]\]\s+/,
+      quote:     /^(\s*)>\s?/
+    };
+
+    const lines = [];
+    for (let i = from.line; i <= to.line; i++) lines.push(editor.getLine(i));
+    const nonEmpty = lines.filter(l => l.trim().length > 0);
+    const targetRe = patterns[kind];
+    const allMatch = nonEmpty.length > 0 && nonEmpty.every(l => targetRe.test(l));
+
+    let counter = 1;
+    for (let i = from.line; i <= to.line; i++) {
+      const orig = editor.getLine(i);
+      if (allMatch) {
+        editor.setLine(i, orig.replace(targetRe, '$1'));
+      } else {
+        const m = /^(\s*)(.*)$/.exec(orig);
+        const indent = m ? m[1] : '';
+        let rest = m ? m[2] : orig;
+        if (kind !== 'quote') {
+          rest = rest.replace(/^(?:-\s+\[[ xX]\]\s+|-\s+|\d+\.\s+)/, '');
+        }
+        const prefix =
+          kind === 'bullet'    ? '- ' :
+          kind === 'numbered'  ? `${counter++}. ` :
+          kind === 'checklist' ? '- [ ] ' :
+          '> ';
+        editor.setLine(i, indent + prefix + rest);
+      }
+    }
+    editor.focus();
+  }
+
+  setHeadingLevel(level) {
+    const view = this.getActiveMarkdownView();
+    if (!view || !view.editor) {
+      new Notice('Open a Markdown note first.');
+      return;
+    }
+    const editor = view.editor;
+    const from = editor.getCursor('from');
+    const to = editor.getCursor('to');
+    const prefix = level > 0 ? '#'.repeat(level) + ' ' : '';
+    for (let i = from.line; i <= to.line; i++) {
+      const cleaned = editor.getLine(i).replace(/^\s*#{1,6}\s+/, '');
+      editor.setLine(i, prefix + cleaned);
+    }
+    this.closePopover();
+    editor.focus();
+  }
+
+  applyTextColor(color) {
+    const cellEl = this.getActiveWidgetEditable();
+    if (color) {
+      this.data.lastTextColor = color;
+      this.saveData(this.data);
+      this.refreshColorIndicators();
+      const before = `<span style="color:${color}">`;
+      const after = '</span>';
+      if (cellEl) {
+        this.wrapEditableElementSelection(cellEl, before, after);
+      } else {
+        this.toggleWrap(before, after);
+      }
+    } else {
+      const strip = (s) => s.replace(/<span\s+style="[^"]*color:[^"]*"[^>]*>([\s\S]*?)<\/span>/gi, '$1');
+      if (cellEl) {
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount) {
+          const r = sel.getRangeAt(0);
+          if (cellEl.contains(r.commonAncestorContainer) && r.toString()) {
+            const cleaned = strip(r.toString());
+            r.deleteContents();
+            r.insertNode(document.createTextNode(cleaned));
+          }
+        }
+      } else {
+        const view = this.getActiveMarkdownView();
+        if (view && view.editor) {
+          const sel = view.editor.getSelection();
+          if (sel) view.editor.replaceSelection(strip(sel));
+          view.editor.focus();
+        }
+      }
+    }
+    this.closePopover();
+  }
+
+  applyBgColor(color) {
+    const cellEl = this.getActiveWidgetEditable();
+    if (color) {
+      this.data.lastBgColor = color;
+      this.saveData(this.data);
+      this.refreshColorIndicators();
+      const before = `<mark style="background:${color}; padding:0 3px; border-radius:4px;">`;
+      const after = '</mark>';
+      if (cellEl) {
+        this.wrapEditableElementSelection(cellEl, before, after);
+      } else {
+        this.toggleWrap(before, after);
+      }
+    } else {
+      const strip = (s) => s.replace(/<mark[^>]*>([\s\S]*?)<\/mark>/gi, '$1').replace(/==([\s\S]*?)==/g, '$1');
+      if (cellEl) {
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount) {
+          const r = sel.getRangeAt(0);
+          if (cellEl.contains(r.commonAncestorContainer) && r.toString()) {
+            const cleaned = strip(r.toString());
+            r.deleteContents();
+            r.insertNode(document.createTextNode(cleaned));
+          }
+        }
+      } else {
+        const view = this.getActiveMarkdownView();
+        if (view && view.editor) {
+          const sel = view.editor.getSelection();
+          if (sel) view.editor.replaceSelection(strip(sel));
+          view.editor.focus();
+        }
+      }
+    }
+    this.closePopover();
+  }
+
+  refreshColorIndicators() {
+    if (!this.barEl) return;
+    const bars = this.barEl.querySelectorAll('.aster-color-bar');
+    if (bars.length >= 1) {
+      this.rebuildToolbarItems();
+    }
+  }
+
+  applyAlignment(align) {
+    const view = this.getActiveMarkdownView();
+    if (!view || !view.editor) {
+      new Notice('Open a Markdown note first.');
+      return;
+    }
+    const editor = view.editor;
+    const sel = editor.getSelection();
+    const stripAlign = (s) => s.replace(/^<div\s+style="text-align:[^"]*">([\s\S]*?)<\/div>$/i, '$1');
+
+    if (sel) {
+      const clean = stripAlign(sel.trim());
+      editor.replaceSelection(align === 'left' ? clean : `<div style="text-align:${align}">${clean}</div>`);
+    } else {
+      const lineIdx = editor.getCursor().line;
+      const lineText = editor.getLine(lineIdx);
+      const clean = stripAlign(lineText.trim());
+      editor.setLine(lineIdx, align === 'left' ? clean : `<div style="text-align:${align}">${clean}</div>`);
+    }
+    this.closePopover();
+    editor.focus();
+  }
+
+  insertMarkdownLink() {
+    const cellEl = this.getActiveWidgetEditable();
+    if (cellEl) {
+      this.wrapEditableElementSelection(cellEl, '[', '](https://)');
+      return;
+    }
+    const view = this.getActiveMarkdownView();
+    if (!view || !view.editor) return;
+    const editor = view.editor;
+    const sel = editor.getSelection();
+    const from = editor.getCursor('from');
+    if (sel) {
+      editor.replaceSelection(`[${sel}](https://)`);
+    } else {
+      editor.replaceRange('[](https://)', from);
+      editor.setCursor({ line: from.line, ch: from.ch + 1 });
+    }
+    editor.focus();
+  }
+
+  insertFencedBlock(openFence, closeFence) {
+    const view = this.getActiveMarkdownView();
+    if (!view || !view.editor) {
+      new Notice('Open a Markdown note first.');
+      return;
+    }
+    const editor = view.editor;
+    const sel = editor.getSelection();
+    const from = editor.getCursor('from');
+    const needLead = !sel && editor.getLine(from.line).trim().length > 0;
+    const lead = needLead ? '\n\n' : '';
+    const startLine = from.line + (needLead ? 2 : 0);
+    editor.replaceSelection(`${lead}${openFence}\n${sel || ''}\n${closeFence}\n`);
+    if (!sel) editor.setCursor({ line: startLine + 1, ch: 0 });
+    editor.focus();
+  }
+
+  insertHorizontalDivider() {
+    const view = this.getActiveMarkdownView();
+    if (!view || !view.editor) return;
+    const editor = view.editor;
+    const cursor = editor.getCursor();
+    const prefix = editor.getLine(cursor.line).trim().length ? '\n\n' : '';
+    editor.replaceSelection(`${prefix}---\n\n`);
+    editor.focus();
+  }
+
+  clearFormatting() {
+    const cleanText = (s) => s
+      .replace(/<(?:span|mark|div)\b[^>]*>([\s\S]*?)<\/(?:span|mark|div)>/gi, '$1')
+      .replace(/<(?:u|sup|sub|strong|em|b|i|s|del)>([\s\S]*?)<\/(?:u|sup|sub|strong|em|b|i|s|del)>/gi, '$1')
+      .replace(/\*\*([\s\S]*?)\*\*/g, '$1')
+      .replace(/__([\s\S]*?)__/g, '$1')
+      .replace(/~~([\s\S]*?)~~/g, '$1')
+      .replace(/==([\s\S]*?)==/g, '$1')
+      .replace(/\*([^*\n]+)\*/g, '$1')
+      .replace(/`([^`\n]+)`/g, '$1');
+
+    const cellEl = this.getActiveWidgetEditable();
+    if (cellEl) {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount) {
+        const r = sel.getRangeAt(0);
+        if (cellEl.contains(r.commonAncestorContainer) && r.toString()) {
+          const out = cleanText(r.toString());
+          r.deleteContents();
+          r.insertNode(document.createTextNode(out));
+        }
+      }
+      return;
+    }
+
+    const view = this.getActiveMarkdownView();
+    if (!view || !view.editor) return;
+    const editor = view.editor;
+    const sel = editor.getSelection();
+    if (sel) {
+      editor.replaceSelection(cleanText(sel));
+    } else {
+      const lineIdx = editor.getCursor().line;
+      editor.setLine(lineIdx, cleanText(editor.getLine(lineIdx)));
+    }
+    editor.focus();
+  }
+
+  // =========================================================================
+  // Toolbar Popovers: Colors, Headings, Alignment, and Quick-Customize Picker
+  // =========================================================================
+
+  openTextColorPopover(anchorEl) {
+    const pop = this.createPopover('✦ Text Color', anchorEl);
+    const sec = this.makeSection(pop, 'Click a color (right-click bar icon to reuse last)');
+    const row = document.createElement('div');
+    row.className = 'aster-swatch-row';
+    for (const sw of TEXT_COLOR_SWATCHES) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'aster-swatch-btn' + (this.data.lastTextColor === sw.value ? ' is-active' : '');
+      b.title = sw.label;
+      b.style.backgroundColor = sw.value;
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+      b.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+      b.addEventListener('click', () => this.applyTextColor(sw.value));
+      row.appendChild(b);
+    }
+    sec.appendChild(row);
+
+    const act = document.createElement('div');
+    act.className = 'aster-pills';
+    act.style.marginTop = '8px';
+    act.appendChild(this.makeSimplePill('Clear text color', () => this.applyTextColor(null)));
+    pop.appendChild(act);
+    this.positionPopover(pop, anchorEl);
+  }
+
+  openBgColorPopover(anchorEl) {
+    const pop = this.createPopover('✦ Highlight Color', anchorEl);
+    const sec = this.makeSection(pop, 'Soft highlight palette (right-click icon to reuse last)');
+    const row = document.createElement('div');
+    row.className = 'aster-swatch-row';
+    for (const sw of BG_COLOR_SWATCHES) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'aster-swatch-btn is-bg' + (this.data.lastBgColor === sw.value ? ' is-active' : '');
+      b.title = sw.label;
+      b.style.backgroundColor = sw.value;
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+      b.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+      b.addEventListener('click', () => this.applyBgColor(sw.value));
+      row.appendChild(b);
+    }
+    sec.appendChild(row);
+
+    const act = document.createElement('div');
+    act.className = 'aster-pills';
+    act.style.marginTop = '8px';
+    act.appendChild(this.makeSimplePill('Clear highlight', () => this.applyBgColor(null)));
+    pop.appendChild(act);
+    this.positionPopover(pop, anchorEl);
+  }
+
+  openHeadingsPopover(anchorEl) {
+    const pop = this.createPopover('✦ Heading Level', anchorEl);
+    const sec = this.makeSection(pop, 'Apply to current line or selection');
+    const row = document.createElement('div');
+    row.className = 'aster-pills';
+    for (const [lvl, lbl] of [[0, 'Normal'], [1, 'H1'], [2, 'H2'], [3, 'H3'], [4, 'H4']]) {
+      row.appendChild(this.makeSimplePill(lbl, () => this.setHeadingLevel(lvl)));
+    }
+    sec.appendChild(row);
+    this.positionPopover(pop, anchorEl);
+  }
+
+  openAlignPopover(anchorEl) {
+    const pop = this.createPopover('✦ Text Alignment', anchorEl);
+    const sec = this.makeSection(pop, 'Align current line or selection');
+    const row = document.createElement('div');
+    row.className = 'aster-pills';
+    for (const [val, lbl] of [['left', 'Left'], ['center', 'Center'], ['right', 'Right'], ['justify', 'Justify']]) {
+      row.appendChild(this.makeSimplePill(lbl, () => this.applyAlignment(val)));
+    }
+    sec.appendChild(row);
+    this.positionPopover(pop, anchorEl);
+  }
+
+  toggleToolbarItem(toolId) {
+    const set = new Set(this.data.toolbarItems);
+    if (set.has(toolId)) {
+      this.data.toolbarItems = this.data.toolbarItems.filter(id => id !== toolId);
+    } else {
+      // Insert cleanly alongside tools of the same group in catalog order
+      const nextSet = new Set(this.data.toolbarItems);
+      nextSet.add(toolId);
+      const ordered = [];
+      for (const existing of this.data.toolbarItems) {
+        ordered.push(existing);
+      }
+      // Find last index of same group to keep toolbar tidy
+      const targetGroup = TOOLBAR_TOOL_MAP.get(toolId)?.group;
+      let insertAt = ordered.length;
+      for (let i = ordered.length - 1; i >= 0; i--) {
+        if (TOOLBAR_TOOL_MAP.get(ordered[i])?.group === targetGroup) {
+          insertAt = i + 1;
+          break;
+        }
+      }
+      ordered.splice(insertAt, 0, toolId);
+      this.data.toolbarItems = ordered;
+    }
+    this.saveData(this.data);
+    this.rebuildToolbarItems();
+  }
+
+  openCustomizeToolbarPopover(anchorEl) {
+    const pop = this.createPopover('✦ Customize Toolbar', anchorEl);
+    pop.classList.add('is-wide');
+
+    const presetSec = this.makeSection(pop, 'Quick Presets');
+    const presetRow = document.createElement('div');
+    presetRow.className = 'aster-pills';
+    for (const pr of TOOLBAR_PRESETS) {
+      presetRow.appendChild(this.makeSimplePill(pr.label, () => {
+        this.data.toolbarItems = pr.items.slice();
+        this.saveData(this.data);
+        this.rebuildToolbarItems();
+        this.openCustomizeToolbarPopover(this.customizeBtnEl || this.barEl);
+      }));
+    }
+    presetSec.appendChild(presetRow);
+
+    const styleSec = this.makeSection(pop, 'Appearance & Position');
+    const styleRow = document.createElement('div');
+    styleRow.className = 'aster-pills';
+    for (const [val, lbl] of [['glass', 'Glass'], ['solid', 'Solid']]) {
+      const b = this.makeSimplePill(lbl, () => {
+        this.data.toolbarStyle = val;
+        this.saveData(this.data);
+        this.rebuildToolbarItems();
+        this.openCustomizeToolbarPopover(this.customizeBtnEl || this.barEl);
+      });
+      if (this.data.toolbarStyle === val) b.classList.add('is-active');
+      styleRow.appendChild(b);
+    }
+    for (const [val, lbl] of [['top', 'Top'], ['bottom', 'Bottom']]) {
+      const b = this.makeSimplePill(lbl, () => {
+        this.data.toolbarPosition = val;
+        this.saveData(this.data);
+        this.rebuildToolbarItems();
+        this.openCustomizeToolbarPopover(this.customizeBtnEl || this.barEl);
+      });
+      if (this.data.toolbarPosition === val) b.classList.add('is-active');
+      styleRow.appendChild(b);
+    }
+    styleSec.appendChild(styleRow);
+
+    const enabledSet = new Set(this.data.toolbarItems);
+    for (const grp of TOOLBAR_GROUPS) {
+      const gSec = this.makeSection(pop, grp.label);
+      const grid = document.createElement('div');
+      grid.className = 'aster-pills';
+      for (const tool of TOOLBAR_TOOLS.filter(t => t.group === grp.id)) {
+        const b = this.makeSimplePill(tool.label, () => {
+          this.toggleToolbarItem(tool.id);
+          b.classList.toggle('is-active', this.data.toolbarItems.includes(tool.id));
+        });
+        if (enabledSet.has(tool.id)) b.classList.add('is-active');
+        grid.appendChild(b);
+      }
+      gSec.appendChild(grid);
+    }
+
+    const foot = document.createElement('div');
+    foot.className = 'aster-empty-hint';
+    foot.style.marginTop = '8px';
+    foot.textContent = 'Tip: Open Settings → Astrolabe to reorder buttons or manage everything in one place.';
+    pop.appendChild(foot);
+
+    this.positionPopover(pop, anchorEl);
   }
 
   refreshContextChip() {
@@ -2290,6 +3105,150 @@ class AstrolabePlugin extends Plugin {
       onClick(e);
     });
     return b;
+  }
+}
+
+// ===========================================================================
+// Astrolabe Settings Tab (Select & Reorder Toolbar Buttons Without Clutter)
+// ===========================================================================
+
+class AstrolabeSettingTab extends PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+
+  display() {
+    const { containerEl } = this;
+    containerEl.empty();
+    containerEl.createEl('h2', { text: 'Astrolabe' });
+
+    new Setting(containerEl)
+      .setName('Show floating toolbar')
+      .setDesc('Display the customizable Astrolabe bar (can also be toggled from the left ribbon ✦ icon).')
+      .addToggle(t => t
+        .setValue(!!this.plugin.data.showBar)
+        .onChange(async (val) => {
+          this.plugin.data.showBar = val;
+          await this.plugin.saveData(this.plugin.data);
+          this.plugin.updateBarVisibility();
+          this.plugin.positionStudioBar();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName('Toolbar style')
+      .setDesc('Choose a frosted glass pill or solid theme-matched surface.')
+      .addDropdown(d => d
+        .addOption('glass', 'Glass')
+        .addOption('solid', 'Solid')
+        .setValue(this.plugin.data.toolbarStyle || 'glass')
+        .onChange(async (val) => {
+          this.plugin.data.toolbarStyle = val;
+          await this.plugin.saveData(this.plugin.data);
+          this.plugin.rebuildToolbarItems();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName('Toolbar position')
+      .setDesc('Anchor the toolbar at the top (auto-docking below Editing Toolbar if active) or bottom of the editor.')
+      .addDropdown(d => d
+        .addOption('top', 'Top (centered)')
+        .addOption('bottom', 'Bottom (centered)')
+        .setValue(this.plugin.data.toolbarPosition || 'top')
+        .onChange(async (val) => {
+          this.plugin.data.toolbarPosition = val;
+          await this.plugin.saveData(this.plugin.data);
+          this.plugin.rebuildToolbarItems();
+        })
+      );
+
+    // Presets
+    const presetSetting = new Setting(containerEl)
+      .setName('Toolbar presets')
+      .setDesc('Start from a clean preset, then toggle individual tools below.');
+    for (const pr of TOOLBAR_PRESETS) {
+      presetSetting.addButton(btn => btn
+        .setButtonText(pr.label)
+        .onClick(async () => {
+          this.plugin.data.toolbarItems = pr.items.slice();
+          await this.plugin.saveData(this.plugin.data);
+          this.plugin.rebuildToolbarItems();
+          this.display();
+        })
+      );
+    }
+
+    // Active Order Strip
+    containerEl.createEl('h3', { text: 'Active toolbar order' });
+    const orderDesc = containerEl.createEl('p', {
+      cls: 'setting-item-description',
+      text: 'Reorder your selected buttons left/right or click × to remove.'
+    });
+    orderDesc.style.marginTop = '-4px';
+
+    const orderWrap = containerEl.createDiv({ cls: 'aster-settings-order' });
+    const items = this.plugin.data.toolbarItems || [];
+    if (items.length === 0) {
+      orderWrap.createSpan({ cls: 'aster-empty-hint', text: 'No buttons selected — toggle tools below to add them.' });
+    } else {
+      items.forEach((id, idx) => {
+        const tool = TOOLBAR_TOOL_MAP.get(id);
+        if (!tool) return;
+        const chip = orderWrap.createDiv({ cls: 'aster-order-chip' });
+        chip.createSpan({ text: tool.label });
+
+        if (idx > 0) {
+          const leftBtn = chip.createEl('button', { cls: 'aster-order-btn', text: '←', title: 'Move left' });
+          leftBtn.type = 'button';
+          leftBtn.addEventListener('click', async () => {
+            const arr = this.plugin.data.toolbarItems;
+            [arr[idx - 1], arr[idx]] = [arr[idx], arr[idx - 1]];
+            await this.plugin.saveData(this.plugin.data);
+            this.plugin.rebuildToolbarItems();
+            this.display();
+          });
+        }
+        if (idx < items.length - 1) {
+          const rightBtn = chip.createEl('button', { cls: 'aster-order-btn', text: '→', title: 'Move right' });
+          rightBtn.type = 'button';
+          rightBtn.addEventListener('click', async () => {
+            const arr = this.plugin.data.toolbarItems;
+            [arr[idx + 1], arr[idx]] = [arr[idx], arr[idx + 1]];
+            await this.plugin.saveData(this.plugin.data);
+            this.plugin.rebuildToolbarItems();
+            this.display();
+          });
+        }
+        const rmBtn = chip.createEl('button', { cls: 'aster-order-btn is-rm', text: '×', title: 'Remove from toolbar' });
+        rmBtn.type = 'button';
+        rmBtn.addEventListener('click', async () => {
+          this.plugin.data.toolbarItems = this.plugin.data.toolbarItems.filter(x => x !== id);
+          await this.plugin.saveData(this.plugin.data);
+          this.plugin.rebuildToolbarItems();
+          this.display();
+        });
+      });
+    }
+
+    // Grouped Toggles
+    const enabledSet = new Set(items);
+    for (const grp of TOOLBAR_GROUPS) {
+      containerEl.createEl('h3', { text: grp.label });
+      for (const tool of TOOLBAR_TOOLS.filter(t => t.group === grp.id)) {
+        new Setting(containerEl)
+          .setName(tool.label)
+          .setDesc(tool.desc)
+          .addToggle(t => t
+            .setValue(enabledSet.has(tool.id))
+            .onChange(async () => {
+              this.plugin.toggleToolbarItem(tool.id);
+              this.display();
+            })
+          );
+      }
+    }
   }
 }
 

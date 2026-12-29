@@ -223,9 +223,38 @@ const DEFAULT_SETTINGS = {
   boardFolder: '',
   lastTextColor: '#b56178',
   lastBgColor: 'rgba(214, 134, 158, 0.34)',
+  boardSmooth: 1,
+  showFileIcons: true,
+  fileIconColor: '',
+  fileIcons: {},
   styleLearner: JSON.parse(JSON.stringify(DEFAULT_STYLE_LEARNER)),
   aiPolish: Object.assign({}, DEFAULT_AI_POLISH)
 };
+
+const EXPLORER_ICON_CHOICES = [
+  'file-text', 'folder', 'folder-open', 'book-open', 'book-marked', 'notebook-pen', 'graduation-cap',
+  'brain', 'heart-pulse', 'stethoscope', 'clipboard-list', 'flask-conical', 'microscope', 'atom', 'dna',
+  'sigma', 'calculator', 'compass', 'sparkles', 'star', 'bookmark', 'tag', 'pin', 'flag',
+  'pencil-ruler', 'pen-tool', 'palette', 'workflow', 'git-branch', 'table', 'layout-dashboard', 'columns-2',
+  'calendar', 'clock', 'check-square', 'list-todo', 'lightbulb', 'flame', 'zap', 'target',
+  'trophy', 'award', 'briefcase', 'home', 'user', 'users', 'archive', 'inbox',
+  'file-code', 'terminal', 'database', 'globe', 'music', 'image', 'film', 'paperclip',
+  'lock', 'shield', 'alert-triangle', 'help-circle', 'message-square', 'quote', 'feather', 'leaf'
+];
+
+const EXPLORER_COLOR_SWATCHES = [
+  { label: 'Default', value: '' },
+  { label: 'Rose',    value: '#b56178' },
+  { label: 'Red',     value: '#d44c47' },
+  { label: 'Coral',   value: '#cf7020' },
+  { label: 'Amber',   value: '#c79244' },
+  { label: 'Sage',    value: '#448361' },
+  { label: 'Teal',    value: '#458a85' },
+  { label: 'Cobalt',  value: '#5d87a4' },
+  { label: 'Plum',    value: '#8a74b8' },
+  { label: 'Slate',   value: '#5f7488' },
+  { label: 'Muted',   value: '#85837d' }
+];
 
 function parseCalloutLine(line) {
   const m = CALLOUT_RE.exec(line);
@@ -3623,6 +3652,25 @@ function smoothPath(pts) {
   return d + `L${l[0]} ${l[1]}`;
 }
 
+function stabilizeStrokePoints(pts, passes) {
+  if (!pts || pts.length < 3 || !passes) return pts;
+  let cur = pts;
+  for (let pass = 0; pass < passes; pass++) {
+    const next = [cur[0]];
+    for (let i = 1; i < cur.length - 1; i++) {
+      const a = cur[i - 1], b = cur[i], c = cur[i + 1];
+      next.push([
+        Math.round((a[0] * 0.25 + b[0] * 0.5 + c[0] * 0.25) * 10) / 10,
+        Math.round((a[1] * 0.25 + b[1] * 0.5 + c[1] * 0.25) * 10) / 10,
+        Math.round((a[2] * 0.25 + b[2] * 0.5 + c[2] * 0.25) * 100) / 100
+      ]);
+    }
+    next.push(cur[cur.length - 1]);
+    cur = next;
+  }
+  return cur;
+}
+
 function pressureVaries(pts) {
   let lo = 1, hi = 0;
   for (const p of pts) { lo = Math.min(lo, p[2]); hi = Math.max(hi, p[2]); }
@@ -3671,6 +3719,9 @@ class AstrolabeBoardCore {
     this.tool = this.ui.tool || 'pen';
     this.color = this.ui.color || 'auto';
     this.size = this.ui.size || 4;
+    this.penSmooth = typeof this.ui.penSmooth === 'number'
+      ? this.ui.penSmooth
+      : (plugin && plugin.data && typeof plugin.data.boardSmooth === 'number' ? plugin.data.boardSmooth : 1);
     this.undoStack = this.ui.undo || (this.ui.undo = []);
     this.redoStack = this.ui.redo || (this.ui.redo = []);
     this.items = this.board.items;
@@ -3805,6 +3856,8 @@ class AstrolabeBoardCore {
       b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); this.setSize(sz); });
       this.sizeBtns.set(sz, b);
     }
+    this.smoothBtn = btn(g, 'spline', '〰', '', () => this.cycleSmooth());
+    this.refreshSmoothBtn();
 
     g = group();
     btn(g, 'hexagon', '⬡', 'Math & Chemistry Stamps (Axes, Benzene, ⇌, →)', (b) => this.openStampsMenu(b));
@@ -3987,6 +4040,28 @@ class AstrolabeBoardCore {
     this.toolBtns.forEach((b, id) => b.classList.toggle('is-active', id === this.tool));
     this.swatchBtns.forEach((b, id) => b.classList.toggle('is-active', id === this.color));
     this.sizeBtns.forEach((b, sz) => b.classList.toggle('is-active', sz === this.size));
+    this.refreshSmoothBtn();
+  }
+
+  cycleSmooth() {
+    this.penSmooth = ((this.penSmooth || 0) + 1) % 3;
+    this.ui.penSmooth = this.penSmooth;
+    if (this.plugin && this.plugin.data) {
+      this.plugin.data.boardSmooth = this.penSmooth;
+      this.plugin.saveData(this.plugin.data);
+    }
+    this.refreshSmoothBtn();
+    const names = ['Off', 'Smooth', 'High'];
+    new Notice(`Pen stabilization: ${names[this.penSmooth]}`);
+  }
+
+  refreshSmoothBtn() {
+    if (!this.smoothBtn) return;
+    const names = ['Off', 'Smooth', 'High'];
+    const lvl = this.penSmooth || 0;
+    this.smoothBtn.classList.toggle('is-active', lvl > 0);
+    this.smoothBtn.title = `Pen stabilization: ${names[lvl]} (click to cycle Off / Smooth / High)`;
+    this.smoothBtn.setAttribute('aria-label', this.smoothBtn.title);
   }
 
   openMenu(anchor) {
@@ -4516,6 +4591,8 @@ class AstrolabeBoardCore {
           gi.y = Math.round((o.y + dy) * 10) / 10;
           gel.style.left = `${gi.x}px`;
           gel.style.top = `${gi.y}px`;
+        } else if (gi.t === 'st') {
+          gel.setAttribute('transform', `translate(${gi.x + dx} ${gi.y + dy})`);
         } else {
           gel.setAttribute('transform', `translate(${dx} ${dy})`);
         }
@@ -4532,13 +4609,23 @@ class AstrolabeBoardCore {
         for (const gi of groupItems) {
           if (gi.t !== 't' && gi.t !== 'img') {
             const gel = this.els.get(gi._id);
-            if (gel) gel.removeAttribute('transform');
+            if (gel) {
+              if (gi.t === 'st') gel.setAttribute('transform', `translate(${gi.x} ${gi.y})`);
+              else gel.removeAttribute('transform');
+            }
             this.translateItem(gi, lastDx, lastDy);
             this.renderItem(gi);
           }
         }
         this.updateSelection();
         this.markDirty();
+      } else {
+        for (const gi of groupItems) {
+          if (gi.t === 'st') {
+            const gel = this.els.get(gi._id);
+            if (gel) gel.setAttribute('transform', `translate(${gi.x} ${gi.y})`);
+          }
+        }
       }
     };
     window.addEventListener('pointermove', mv);
@@ -4784,10 +4871,19 @@ class AstrolabeBoardCore {
   addStrokePoint(ev) {
     const c = this.cur;
     const w = this.toWorld(ev);
-    const pr = ev.pointerType === 'mouse' ? 0.5 : (ev.pressure > 0 ? ev.pressure : 0.5);
-    const pt = [Math.round(w.x * 10) / 10, Math.round(w.y * 10) / 10, Math.round(pr * 100) / 100];
+    let pr = ev.pointerType === 'mouse' ? 0.5 : (ev.pressure > 0 ? ev.pressure : 0.5);
+    let x = w.x, y = w.y;
+    const lvl = this.penSmooth || 0;
     const last = c.pts[c.pts.length - 1];
-    if (last && Math.hypot(pt[0] - last[0], pt[1] - last[1]) < 0.8 / this.board.view.z) return;
+    if (last && lvl > 0) {
+      const alpha = lvl === 2 ? 0.34 : 0.58;
+      x = last[0] + (x - last[0]) * alpha;
+      y = last[1] + (y - last[1]) * alpha;
+      pr = last[2] + (pr - last[2]) * 0.45;
+    }
+    const pt = [Math.round(x * 10) / 10, Math.round(y * 10) / 10, Math.round(pr * 100) / 100];
+    const minDist = (lvl === 2 ? 1.8 : lvl === 1 ? 1.2 : 0.8) / this.board.view.z;
+    if (last && Math.hypot(pt[0] - last[0], pt[1] - last[1]) < minDist) return;
     c.pts.push(pt);
   }
 
@@ -4850,6 +4946,8 @@ class AstrolabeBoardCore {
           gi.y = Math.round((o.y + c.dy) * 10) / 10;
           gel.style.left = `${gi.x}px`;
           gel.style.top = `${gi.y}px`;
+        } else if (gi.t === 'st') {
+          gel.setAttribute('transform', `translate(${gi.x + c.dx} ${gi.y + c.dy})`);
         } else {
           gel.setAttribute('transform', `translate(${c.dx} ${c.dy})`);
         }
@@ -4887,8 +4985,9 @@ class AstrolabeBoardCore {
     if (c.mode === 'stroke') {
       c.path.remove();
       if (c.pts.length) {
+        const finalPts = this.penSmooth > 0 ? stabilizeStrokePoints(c.pts, this.penSmooth) : c.pts;
         const flat = [];
-        c.pts.forEach(p => flat.push(p[0], p[1], p[2]));
+        finalPts.forEach(p => flat.push(p[0], p[1], p[2]));
         this.checkpoint();
         const it = { t: 's', k: c.kind, c: this.color, w: this.size, p: flat, _id: this.uid++ };
         this.items.push(it);
@@ -4911,7 +5010,10 @@ class AstrolabeBoardCore {
       for (const gi of c.items) {
         if (gi.t !== 't' && gi.t !== 'img') {
           const gel = this.els.get(gi._id);
-          if (gel) gel.removeAttribute('transform');
+          if (gel) {
+            if (gi.t === 'st') gel.setAttribute('transform', `translate(${gi.x} ${gi.y})`);
+            else gel.removeAttribute('transform');
+          }
         }
       }
       if (Math.hypot(c.dx, c.dy) * z >= 2) {
@@ -4974,6 +5076,15 @@ class AstrolabeBoardCore {
     if (c.path) c.path.remove();
     if (c.preview) c.preview.remove();
     if (c.rect) c.rect.remove();
+    if (c.mode === 'move') {
+      this.selG.removeAttribute('transform');
+      for (const gi of (c.items || [])) {
+        const gel = this.els.get(gi._id);
+        if (!gel) continue;
+        if (gi.t === 'st') gel.setAttribute('transform', `translate(${gi.x} ${gi.y})`);
+        else if (gi.t !== 't' && gi.t !== 'img') gel.removeAttribute('transform');
+      }
+    }
     this.cur = null;
   }
 
@@ -5849,6 +5960,8 @@ class AstrolabePlugin extends Plugin {
     this.data = Object.assign({}, DEFAULT_SETTINGS, saved || {});
     this.data.styleLearner = normalizeStyleLearnerSettings(saved && saved.styleLearner);
     this.data.aiPolish = normalizeAiPolishSettings(saved && saved.aiPolish);
+    if (!this.data.fileIcons || typeof this.data.fileIcons !== 'object') this.data.fileIcons = {};
+    if (typeof this.data.showFileIcons !== 'boolean') this.data.showFileIcons = true;
     if (!Array.isArray(this.data.toolbarItems)) {
       this.data.toolbarItems = DEFAULT_TOOLBAR_ITEMS.slice();
     } else {
@@ -6142,6 +6255,47 @@ class AstrolabePlugin extends Plugin {
       this.scheduleScan();
     }));
 
+    this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
+      if (!file || !file.path) return;
+      menu.addItem((item) => {
+        item
+          .setTitle('Astrolabe: Icon & color…')
+          .setIcon('sparkles')
+          .onClick(() => this.openFileIconPicker(file));
+      });
+    }));
+
+    this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
+      if (!file || !oldPath || !this.data.fileIcons) return;
+      const map = this.data.fileIcons;
+      let changed = false;
+      if (map[oldPath]) {
+        map[file.path] = map[oldPath];
+        delete map[oldPath];
+        changed = true;
+      }
+      const oldPrefix = oldPath + '/';
+      for (const key of Object.keys(map)) {
+        if (key.startsWith(oldPrefix)) {
+          map[file.path + key.slice(oldPath.length)] = map[key];
+          delete map[key];
+          changed = true;
+        }
+      }
+      if (changed) {
+        this.saveData(this.data);
+        this.decorateFileExplorer();
+      }
+    }));
+
+    this.registerEvent(this.app.vault.on('delete', (file) => {
+      if (!file || !file.path || !this.data.fileIcons) return;
+      if (this.data.fileIcons[file.path]) {
+        delete this.data.fileIcons[file.path];
+        this.saveData(this.data);
+      }
+    }));
+
     this.registerDomEvent(window, 'resize', () => this.positionStudioBar());
     this.registerDomEvent(document, 'selectionchange', () => this.refreshContextChip());
     this.registerDomEvent(document, 'mouseup', () => {
@@ -6169,11 +6323,12 @@ class AstrolabePlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       this.positionStudioBar();
       this.scanAndDecorateBlocks();
+      this.decorateFileExplorer();
       this.refreshContextChip();
       this.observer = new MutationObserver(() => this.scheduleScan());
       this.observer.observe(document.body, { childList: true, subtree: true });
-      window.setTimeout(() => this.positionStudioBar(), 500);
-      window.setTimeout(() => this.positionStudioBar(), 1500);
+      window.setTimeout(() => { this.positionStudioBar(); this.decorateFileExplorer(); }, 500);
+      window.setTimeout(() => { this.positionStudioBar(); this.decorateFileExplorer(); }, 1500);
     });
   }
 
@@ -6182,7 +6337,7 @@ class AstrolabePlugin extends Plugin {
     document.body.classList.remove('astrolabe-bar-top');
     if (this.barEl) this.barEl.remove();
     if (this.observer) this.observer.disconnect();
-    document.querySelectorAll('.aster-inline-trigger, .aster-resize-badge').forEach(el => el.remove());
+    document.querySelectorAll('.aster-inline-trigger, .aster-resize-badge, .aster-nav-icon').forEach(el => el.remove());
   }
 
   scheduleScan() {
@@ -6191,7 +6346,91 @@ class AstrolabePlugin extends Plugin {
       this._scanTimer = null;
       this.positionStudioBar();
       this.scanAndDecorateBlocks();
+      this.decorateFileExplorer();
     }, 180);
+  }
+
+  // =========================================================================
+  // File Explorer Icons & Custom Colors
+  // =========================================================================
+
+  getDefaultExplorerIcon(path, isFolder, isCollapsed) {
+    if (isFolder) return isCollapsed ? 'folder' : 'folder-open';
+    const ext = (path.split('.').pop() || '').toLowerCase();
+    if (ext === 'md') return 'file-text';
+    if (ext === 'board') return 'pencil-ruler';
+    if (ext === 'base') return 'table';
+    if (ext === 'canvas') return 'layout-dashboard';
+    if (ext === 'pdf') return 'book-open';
+    if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif'].includes(ext)) return 'image';
+    if (['mp3', 'wav', 'm4a', 'ogg', 'flac'].includes(ext)) return 'file-audio';
+    if (['mp4', 'mov', 'webm', 'mkv'].includes(ext)) return 'file-video';
+    return 'file';
+  }
+
+  decorateFileExplorer() {
+    const enabled = this.data.showFileIcons !== false;
+    const explorers = document.querySelectorAll('.workspace-leaf-content[data-type="file-explorer"]');
+    if (!explorers.length) return;
+
+    const customMap = this.data.fileIcons || {};
+    const globalColor = (this.data.fileIconColor || '').trim();
+
+    explorers.forEach((exp) => {
+      const titles = exp.querySelectorAll('.nav-folder-title[data-path], .nav-file-title[data-path]');
+      titles.forEach((titleEl) => {
+        const path = titleEl.getAttribute('data-path');
+        if (!path) return;
+        const contentEl = titleEl.querySelector('.nav-folder-title-content, .nav-file-title-content');
+        if (!contentEl) return;
+
+        const custom = customMap[path] || null;
+        let iconEl = titleEl.querySelector(':scope > .aster-nav-icon');
+
+        if (!enabled && !custom) {
+          if (iconEl) iconEl.remove();
+          contentEl.style.removeProperty('color');
+          return;
+        }
+
+        const isFolder = titleEl.classList.contains('nav-folder-title');
+        const isCollapsed = isFolder && titleEl.parentElement && titleEl.parentElement.classList.contains('is-collapsed');
+        const iconName = (custom && custom.icon) || this.getDefaultExplorerIcon(path, isFolder, isCollapsed);
+        const color = (custom && custom.color) || globalColor || '';
+        const colorLabel = !!(custom && custom.colorLabel && custom.color);
+        const sig = `${iconName}|${color}|${colorLabel ? 1 : 0}`;
+
+        if (!iconEl) {
+          iconEl = document.createElement('span');
+          iconEl.className = 'aster-nav-icon';
+          titleEl.insertBefore(iconEl, contentEl);
+        }
+
+        if (iconEl.dataset.asterSig !== sig) {
+          iconEl.dataset.asterSig = sig;
+          iconEl.empty();
+          iconEl.classList.toggle('is-colored', !!color);
+          if (color) iconEl.style.color = color;
+          else iconEl.style.removeProperty('color');
+
+          // Support emoji or Lucide icon name
+          if (/^[a-z0-9-]+$/i.test(iconName)) {
+            setIcon(iconEl, iconName);
+            if (!iconEl.querySelector('svg')) setIcon(iconEl, isFolder ? 'folder' : 'file-text');
+          } else {
+            iconEl.textContent = iconName;
+            iconEl.classList.add('is-emoji');
+          }
+
+          if (colorLabel) contentEl.style.color = custom.color;
+          else contentEl.style.removeProperty('color');
+        }
+      });
+    });
+  }
+
+  openFileIconPicker(file) {
+    new AstrolabeIconPickerModal(this.app, this, file).open();
   }
 
   queueWrite(task) {
@@ -8990,6 +9229,180 @@ class AstrolabeFormatModal extends Modal {
 }
 
 // ===========================================================================
+// File Explorer Icon & Color Picker Modal
+// ===========================================================================
+
+class AstrolabeIconPickerModal extends Modal {
+  constructor(app, plugin, file) {
+    super(app);
+    this.plugin = plugin;
+    this.file = file;
+    this.isFolder = !!(file && file.children);
+    const existing = (plugin.data.fileIcons && plugin.data.fileIcons[file.path]) || {};
+    this.icon = existing.icon || '';
+    this.color = existing.color || '';
+    this.colorLabel = !!existing.colorLabel;
+    this.query = '';
+  }
+
+  onOpen() {
+    this.modalEl.addClass('aster-icon-modal');
+    this.render();
+  }
+
+  onClose() {
+    this.contentEl.empty();
+  }
+
+  render() {
+    const { contentEl } = this;
+    contentEl.empty();
+
+    const head = contentEl.createDiv({ cls: 'aster-sm-head' });
+    head.createEl('h3', { text: `Icon & Color — ${this.file.name || this.file.path}` });
+
+    // Live Preview Strip
+    const preview = contentEl.createDiv({ cls: 'aster-ip-preview' });
+    const prevIcon = preview.createSpan({ cls: 'aster-nav-icon' });
+    const shownIcon = this.icon || this.plugin.getDefaultExplorerIcon(this.file.path, this.isFolder, true);
+    const shownColor = this.color || this.plugin.data.fileIconColor || '';
+    if (shownColor) prevIcon.style.color = shownColor;
+    if (/^[a-z0-9-]+$/i.test(shownIcon)) {
+      setIcon(prevIcon, shownIcon);
+      if (!prevIcon.querySelector('svg')) setIcon(prevIcon, this.isFolder ? 'folder' : 'file-text');
+    } else {
+      prevIcon.textContent = shownIcon;
+    }
+    const prevName = preview.createSpan({ cls: 'aster-ip-name', text: this.file.name || this.file.path });
+    if (this.colorLabel && this.color) prevName.style.color = this.color;
+
+    // Color Swatches + Custom Color Picker
+    contentEl.createDiv({ cls: 'aster-ip-label', text: 'Color' });
+    const colorRow = contentEl.createDiv({ cls: 'aster-ip-colors' });
+    for (const sw of EXPLORER_COLOR_SWATCHES) {
+      const b = colorRow.createEl('button', {
+        type: 'button',
+        cls: 'aster-ip-swatch' + (this.color === sw.value ? ' is-active' : ''),
+        attr: { title: sw.label }
+      });
+      if (sw.value) {
+        b.style.backgroundColor = sw.value;
+      } else {
+        b.classList.add('is-default');
+        b.textContent = '×';
+      }
+      b.addEventListener('click', () => {
+        this.color = sw.value;
+        this.render();
+      });
+    }
+    const customCol = colorRow.createEl('input', { type: 'color', cls: 'aster-ip-color-input', attr: { title: 'Pick any custom color' } });
+    customCol.value = /^#[0-9a-f]{6}$/i.test(this.color) ? this.color : '#b56178';
+    customCol.addEventListener('input', () => {
+      this.color = customCol.value;
+      this.render();
+    });
+
+    const tintLabel = contentEl.createEl('label', { cls: 'aster-sm-live-toggle' });
+    const tintCb = tintLabel.createEl('input', { type: 'checkbox' });
+    tintCb.checked = this.colorLabel;
+    tintCb.addEventListener('change', () => {
+      this.colorLabel = tintCb.checked;
+      this.render();
+    });
+    tintLabel.createSpan({ text: 'Also tint file/folder name with this color' });
+
+    // Search / Custom Lucide ID or Emoji
+    contentEl.createDiv({ cls: 'aster-ip-label', text: 'Icon (search Lucide icons or type an emoji)' });
+    const search = contentEl.createEl('input', {
+      type: 'text',
+      cls: 'aster-ip-search',
+      attr: { placeholder: 'Search icons (e.g. brain, book, flask) or paste emoji…' }
+    });
+    search.value = this.query;
+    const grid = contentEl.createDiv({ cls: 'aster-ip-grid' });
+
+    const renderGrid = () => {
+      grid.empty();
+      const q = this.query.trim().toLowerCase();
+      const matches = q
+        ? EXPLORER_ICON_CHOICES.filter(id => id.includes(q))
+        : EXPLORER_ICON_CHOICES;
+
+      // If user typed a custom Lucide icon name or emoji not in the list, offer it as the first option
+      if (q && !matches.includes(q)) {
+        const customBtn = grid.createEl('button', {
+          type: 'button',
+          cls: 'aster-ip-icon-btn' + (this.icon === this.query.trim() ? ' is-active' : ''),
+          attr: { title: `Use "${this.query.trim()}"` }
+        });
+        if (/^[a-z0-9-]+$/i.test(this.query.trim())) {
+          setIcon(customBtn, this.query.trim());
+          if (!customBtn.querySelector('svg')) customBtn.textContent = this.query.trim().slice(0, 2);
+        } else {
+          customBtn.textContent = this.query.trim();
+        }
+        customBtn.addEventListener('click', () => {
+          this.icon = this.query.trim();
+          this.render();
+        });
+      }
+
+      for (const id of matches) {
+        const b = grid.createEl('button', {
+          type: 'button',
+          cls: 'aster-ip-icon-btn' + (this.icon === id ? ' is-active' : ''),
+          attr: { title: id }
+        });
+        setIcon(b, id);
+        if (this.color) b.style.color = this.color;
+        b.addEventListener('click', () => {
+          this.icon = id;
+          this.render();
+        });
+      }
+    };
+    renderGrid();
+
+    search.addEventListener('input', () => {
+      this.query = search.value;
+      renderGrid();
+    });
+
+    // Footer
+    const foot = contentEl.createDiv({ cls: 'aster-sm-foot' });
+    const resetBtn = foot.createEl('button', { type: 'button', cls: 'aster-sm-btn', text: 'Reset to Default' });
+    resetBtn.addEventListener('click', async () => {
+      if (this.plugin.data.fileIcons) delete this.plugin.data.fileIcons[this.file.path];
+      await this.plugin.saveData(this.plugin.data);
+      this.plugin.decorateFileExplorer();
+      this.close();
+    });
+
+    const actions = foot.createDiv({ cls: 'aster-sm-actions' });
+    const cancelBtn = actions.createEl('button', { type: 'button', cls: 'aster-sm-btn', text: 'Cancel' });
+    cancelBtn.addEventListener('click', () => this.close());
+
+    const saveBtn = actions.createEl('button', { type: 'button', cls: 'aster-sm-btn is-primary', text: 'Save' });
+    saveBtn.addEventListener('click', async () => {
+      if (!this.plugin.data.fileIcons) this.plugin.data.fileIcons = {};
+      if (!this.icon && !this.color) {
+        delete this.plugin.data.fileIcons[this.file.path];
+      } else {
+        this.plugin.data.fileIcons[this.file.path] = {
+          icon: this.icon,
+          color: this.color,
+          colorLabel: this.colorLabel
+        };
+      }
+      await this.plugin.saveData(this.plugin.data);
+      this.plugin.decorateFileExplorer();
+      this.close();
+    });
+  }
+}
+
+// ===========================================================================
 // Astrolabe Settings Tab (Select & Reorder Toolbar Buttons Without Clutter)
 // ===========================================================================
 
@@ -9227,6 +9640,41 @@ class AstrolabeSettingTab extends PluginSettingTab {
         this.display();
       })
     );
+
+    // File Explorer Icons & Colors
+    containerEl.createEl('h2', { text: 'File Explorer Icons & Colors' });
+
+    new Setting(containerEl)
+      .setName('Show icons beside files & folders')
+      .setDesc('Display clean icons in the File Explorer. Right-click any file or folder → "Astrolabe: Icon & color…" to customize individually.')
+      .addToggle(t => t
+        .setValue(this.plugin.data.showFileIcons !== false)
+        .onChange(async (val) => {
+          this.plugin.data.showFileIcons = val;
+          await this.plugin.saveData(this.plugin.data);
+          this.plugin.decorateFileExplorer();
+        })
+      );
+
+    const defColSetting = new Setting(containerEl)
+      .setName('Default icon color')
+      .setDesc('Choose a default color for all File Explorer icons (individual file/folder colors override this).');
+    const swWrap = defColSetting.controlEl.createDiv({ cls: 'aster-ip-colors' });
+    for (const sw of EXPLORER_COLOR_SWATCHES) {
+      const b = swWrap.createEl('button', {
+        type: 'button',
+        cls: 'aster-ip-swatch' + ((this.plugin.data.fileIconColor || '') === sw.value ? ' is-active' : ''),
+        attr: { title: sw.label }
+      });
+      if (sw.value) b.style.backgroundColor = sw.value;
+      else { b.classList.add('is-default'); b.textContent = '×'; }
+      b.addEventListener('click', async () => {
+        this.plugin.data.fileIconColor = sw.value;
+        await this.plugin.saveData(this.plugin.data);
+        this.plugin.decorateFileExplorer();
+        this.display();
+      });
+    }
 
     // DSM-5-TR Vault Library Folder & Whiteboard Folder
     containerEl.createEl('h2', { text: 'DSM-5-TR & Whiteboard Folders' });

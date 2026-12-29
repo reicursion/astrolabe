@@ -1,7 +1,7 @@
 /* Astrolabe — Native Interactive Case & Table Widgets + Floating Toolbar */
 'use strict';
 
-const { Plugin, MarkdownView, MarkdownRenderChild, Notice } = require('obsidian');
+const { Plugin, MarkdownView, MarkdownRenderChild, MarkdownRenderer, Component, Menu, Notice } = require('obsidian');
 
 const CALLOUT_TYPES = [
   { id: 'note',      label: 'Note',      color: '#6d83b0' },
@@ -93,19 +93,88 @@ function splitMdRow(line) {
   if (inner.endsWith('|')) inner = inner.slice(0, -1);
   const cells = [];
   let cur = '';
+  let inCode = false;
+  let mathFence = null;
+  let wikiDepth = 0;
+  let bracketDepth = 0;
   for (let i = 0; i < inner.length; i++) {
-    if (inner[i] === '\\' && inner[i + 1] === '|') {
+    const ch = inner[i];
+    const prev = inner[i - 1];
+    const next = inner[i + 1];
+
+    if (ch === '`' && prev !== '\\' && !mathFence) inCode = !inCode;
+    if (!inCode) {
+      if (ch === '$' && prev !== '\\') {
+        const fence = next === '$' ? '$$' : '$';
+        if (!mathFence) {
+          mathFence = fence;
+          cur += fence;
+          if (fence === '$$') i++;
+          continue;
+        }
+        if (mathFence === fence) {
+          mathFence = null;
+          cur += fence;
+          if (fence === '$$') i++;
+          continue;
+        }
+      }
+      if (mathFence) {
+        cur += ch;
+        continue;
+      }
+      if (ch === '[' && next === '[') {
+        wikiDepth++;
+        cur += ch + next;
+        i++;
+        continue;
+      }
+      if (ch === ']' && next === ']' && wikiDepth > 0) {
+        wikiDepth--;
+        cur += ch + next;
+        i++;
+        continue;
+      }
+      if (ch === '[' && prev !== '\\' && wikiDepth === 0) bracketDepth++;
+      else if (ch === ']' && prev !== '\\' && bracketDepth > 0) bracketDepth--;
+    }
+
+    if (ch === '\\' && next === '|') {
       cur += '|';
       i++;
-    } else if (inner[i] === '|') {
+      continue;
+    }
+    if (ch === '|' && !inCode && !mathFence && wikiDepth === 0 && bracketDepth === 0) {
       cells.push(cur.trim());
       cur = '';
-    } else {
-      cur += inner[i];
+      continue;
     }
+    cur += ch;
   }
   cells.push(cur.trim());
   return cells;
+}
+
+function parseSepAligns(sepLine, colCount) {
+  const parts = splitMdRow(sepLine);
+  const aligns = [];
+  for (let i = 0; i < colCount; i++) {
+    const s = (parts[i] || '').trim();
+    const l = s.startsWith(':');
+    const r = s.endsWith(':');
+    if (l && r) aligns.push('center');
+    else if (r) aligns.push('right');
+    else if (l) aligns.push('left');
+    else aligns.push(null);
+  }
+  return aligns;
+}
+
+function formatSepToken(align) {
+  if (align === 'center') return ':---:';
+  if (align === 'right') return '---:';
+  if (align === 'left') return ':---';
+  return '---';
 }
 
 function escapeCell(str) {
@@ -191,11 +260,14 @@ function parseAstrolabeBlock(source, kind) {
 
   let headers = kind === 'case' ? ['Key Points', 'Analysis / Notes'] : ['Column 1', 'Column 2'];
   let rows = [['', '']];
+  let aligns = null;
 
   if (tableRawLines.length >= 1) {
     headers = splitMdRow(tableRawLines[0]).map(unescapeCell);
     const colCount = Math.max(1, headers.length);
-    const bodyStart = (tableRawLines.length >= 2 && /^\|?[\s:|-]+\|?$/.test(tableRawLines[1])) ? 2 : 1;
+    const hasSep = tableRawLines.length >= 2 && /^\|?[\s:|-]+\|?$/.test(tableRawLines[1]) && tableRawLines[1].includes('-');
+    if (hasSep) aligns = parseSepAligns(tableRawLines[1], colCount);
+    const bodyStart = hasSep ? 2 : 1;
     rows = [];
     for (let i = bodyStart; i < tableRawLines.length; i++) {
       const r = splitMdRow(tableRawLines[i]).map(unescapeCell);
@@ -207,6 +279,9 @@ function parseAstrolabeBlock(source, kind) {
 
   const colCount = headers.length;
   meta.widths = normalizeWidths(meta.widths, colCount);
+  if (!Array.isArray(aligns) || aligns.length !== colCount) {
+    aligns = Array.from({ length: colCount }, () => null);
+  }
 
   return {
     kind,
@@ -214,6 +289,7 @@ function parseAstrolabeBlock(source, kind) {
     header: meta.header,
     stripe: meta.stripe,
     widths: meta.widths,
+    aligns,
     body: bodyLines.join('\n').trim(),
     headers,
     rows
@@ -233,8 +309,9 @@ function serializeAstrolabeBlock(data) {
     lines.push(data.body || '');
     lines.push('---');
   }
+  const aligns = Array.isArray(data.aligns) ? data.aligns : [];
   lines.push('| ' + data.headers.map(c => escapeCell(c) || ' ').join(' | ') + ' |');
-  lines.push('| ' + data.headers.map(() => '---').join(' | ') + ' |');
+  lines.push('| ' + data.headers.map((_, i) => formatSepToken(aligns[i])).join(' | ') + ' |');
   for (const r of data.rows) {
     lines.push('| ' + r.map(c => escapeCell(c) || ' ').join(' | ') + ' |');
   }
@@ -242,18 +319,35 @@ function serializeAstrolabeBlock(data) {
 }
 
 // ===========================================================================
-// Native Interactive Widget Class
+// Native Interactive Widget Class (Live Preview + Reading View)
 // ===========================================================================
+
+const FENCE_OPEN_RE = /^\s*(`{3,}|~{3,})\s*(?:astrolabe|aster)-(?:case|table)\b/i;
+const FENCE_CLOSE_RE = /^\s*(`{3,}|~{3,})\s*$/;
 
 class AstrolabeWidget {
   constructor(plugin, kind, source, el, ctx) {
     this.plugin = plugin;
     this.kind = kind;
+    this.source = source.replace(/\r\n/g, '\n');
     this.el = el;
     this.ctx = ctx;
-    this.data = parseAstrolabeBlock(source, kind);
+    this.data = parseAstrolabeBlock(this.source, kind);
+    this.mdComponent = null;
+    this.activeCommit = null;
+    this.dirty = false;
+    this.pendingFocusCell = null;
     const key = this.getAdjustKey();
     this.adjustOpen = key ? this.plugin.openAdjustKeys.has(key) : false;
+  }
+
+  isReadingView() {
+    const editRoot = this.el.closest(
+      '.markdown-source-view, .cm-editor, .cm-content, .cm-contentContainer, .cm-scroller, .cm-preview-code-block, .cm-embed-block'
+    );
+    if (editRoot) return false;
+    const previewRoot = this.el.closest('.markdown-reading-view, .markdown-preview-view');
+    return !!previewRoot;
   }
 
   getAdjustKey() {
@@ -261,77 +355,212 @@ class AstrolabeWidget {
     return sec ? `${this.ctx.sourcePath}:${sec.lineStart}` : null;
   }
 
-  save(rerender) {
-    const newSource = serializeAstrolabeBlock(this.data);
-    const sec = this.ctx.getSectionInfo(this.el);
-    const file = this.plugin.app.vault.getAbstractFileByPath(this.ctx.sourcePath);
-    if (!sec || !file) return;
-
-    const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
-    if (view && view.file && view.file.path === file.path && view.editor) {
-      const editor = view.editor;
-      const from = { line: sec.lineStart + 1, ch: 0 };
-      const to = { line: sec.lineEnd, ch: 0 };
-      editor.replaceRange(newSource + '\n', from, to);
-    } else {
-      this.plugin.app.vault.process(file, (content) => {
-        const lines = content.split('\n');
-        return [
-          ...lines.slice(0, sec.lineStart + 1),
-          ...newSource.split('\n'),
-          ...lines.slice(sec.lineEnd)
-        ].join('\n');
-      });
+  flushActiveEdit(deferSave) {
+    if (typeof this.activeCommit === 'function') {
+      const fn = this.activeCommit;
+      this.activeCommit = null;
+      fn(false, !!deferSave);
     }
+  }
+
+  stopBlockCollapse(el, preventDefaultOnPointer) {
+    const handler = (e) => {
+      e.stopPropagation();
+      if (preventDefaultOnPointer) e.preventDefault();
+    };
+    el.addEventListener('pointerdown', handler);
+    el.addEventListener('mousedown', handler);
+  }
+
+  save(rerender) {
+    this.dirty = false;
+    const oldBody = this.source;
+    const newSource = serializeAstrolabeBlock(this.data);
+    this.source = newSource;
+
+    const el = this.el;
+    const ctx = this.ctx;
+    const plugin = this.plugin;
+    const info = ctx.getSectionInfo(el);
+
+    plugin.queueWrite(async () => {
+      const file = plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
+      if (!file) return;
+      const sec = info || ctx.getSectionInfo(el);
+      try {
+        await plugin.app.vault.process(file, (content) => {
+          const eol = content.includes('\r\n') ? '\r\n' : '\n';
+          const normalized = content.replace(/\r\n/g, '\n');
+
+          // 1) Precise line-range replacement (keeps original astrolabe-* or aster-* fence)
+          if (sec) {
+            const lines = normalized.split('\n');
+            const open = lines[sec.lineStart];
+            const close = lines[sec.lineEnd];
+            if (FENCE_OPEN_RE.test(open || '') && FENCE_CLOSE_RE.test(close || '')) {
+              const replacement = [open, ...newSource.split('\n'), close];
+              lines.splice(sec.lineStart, sec.lineEnd - sec.lineStart + 1, ...replacement);
+              return lines.join(eol);
+            }
+          }
+
+          // 2) Fallback for freshly inserted blocks before Obsidian indexes section info
+          if (oldBody && oldBody.trim()) {
+            const idx = normalized.indexOf(oldBody);
+            if (idx !== -1 && normalized.indexOf(oldBody, idx + 1) === -1) {
+              const updated = normalized.slice(0, idx) + newSource + normalized.slice(idx + oldBody.length);
+              return updated.split('\n').join(eol);
+            }
+          }
+          return content;
+        });
+      } catch (err) {
+        console.error('Astrolabe: save failed', err);
+        new Notice('Astrolabe: failed to save changes.');
+      }
+    });
+
     if (rerender) this.render();
   }
 
+  deleteBlock() {
+    this.flushActiveEdit();
+    const oldBody = this.source;
+    const el = this.el;
+    const ctx = this.ctx;
+    const plugin = this.plugin;
+    const info = ctx.getSectionInfo(el);
+    const label = this.kind === 'case' ? 'Case card' : 'Table';
+
+    plugin.queueWrite(async () => {
+      const file = plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
+      if (!file) return;
+      const sec = info || ctx.getSectionInfo(el);
+      try {
+        await plugin.app.vault.process(file, (content) => {
+          const eol = content.includes('\r\n') ? '\r\n' : '\n';
+          const normalized = content.replace(/\r\n/g, '\n');
+
+          if (sec) {
+            const lines = normalized.split('\n');
+            const open = lines[sec.lineStart];
+            const close = lines[sec.lineEnd];
+            if (FENCE_OPEN_RE.test(open || '') && FENCE_CLOSE_RE.test(close || '')) {
+              let end = sec.lineEnd;
+              if ((lines[end + 1] || '').trim() === '') end++;
+              lines.splice(sec.lineStart, end - sec.lineStart + 1);
+              return lines.join(eol);
+            }
+          }
+
+          if (oldBody && oldBody.trim()) {
+            const idx = normalized.indexOf(oldBody);
+            if (idx !== -1 && normalized.indexOf(oldBody, idx + 1) === -1) {
+              const before = normalized.slice(0, idx);
+              const after = normalized.slice(idx + oldBody.length);
+              const openMatch = before.match(/(?:^|\n)([ \t]*(?:`{3,}|~{3,})[ \t]*(?:astrolabe|aster)-(?:case|table)\b[^\n]*\n)$/i);
+              const closeMatch = after.match(/^(\s*\n?[ \t]*(?:`{3,}|~{3,})[ \t]*)/);
+              if (openMatch && closeMatch) {
+                const start = idx - openMatch[1].length;
+                let stop = idx + oldBody.length + closeMatch[1].length;
+                if (normalized[stop] === '\n') stop++;
+                return (normalized.slice(0, start) + normalized.slice(stop)).split('\n').join(eol);
+              }
+            }
+          }
+          return content;
+        });
+        new Notice(`Astrolabe: ${label} deleted.`);
+      } catch (err) {
+        console.error('Astrolabe: delete failed', err);
+        new Notice(`Astrolabe: failed to delete ${label.toLowerCase()}.`);
+      }
+    });
+  }
+
+  async renderMarkdownInto(container, rawText) {
+    container._astrolabeVer = (container._astrolabeVer || 0) + 1;
+    const ver = container._astrolabeVer;
+    container.empty();
+    if (!rawText || !rawText.trim()) return;
+    const mdWrap = container.createDiv({ cls: 'aster-md-render' });
+    try {
+      const owner = this.mdComponent || this.plugin;
+      if (MarkdownRenderer.render) {
+        await MarkdownRenderer.render(this.plugin.app, rawText, mdWrap, this.ctx.sourcePath || '', owner);
+      } else {
+        await MarkdownRenderer.renderMarkdown(rawText, mdWrap, this.ctx.sourcePath || '', owner);
+      }
+      if (container._astrolabeVer !== ver || container.classList.contains('is-editing')) return;
+    } catch (err) {
+      console.error('Astrolabe: markdown render failed', err);
+      if (container._astrolabeVer === ver && !container.classList.contains('is-editing')) {
+        container.setText(rawText);
+      }
+    }
+  }
+
   render() {
+    this.activeCommit = null;
+    if (this.mdComponent) this.mdComponent.unload();
+    this.mdComponent = new Component();
+    this.mdComponent.load();
+
+    this.readOnly = this.isReadingView();
     this.el.empty();
-    const wrap = this.el.createDiv({ cls: 'aster-widget' + (this.adjustOpen ? ' is-adjust-open' : '') });
+    const wrap = this.el.createDiv({
+      cls: 'aster-widget' + (this.adjustOpen ? ' is-adjust-open' : '') + (this.readOnly ? ' is-readonly' : '')
+    });
 
-    // Prevent clicks inside our interactive widget from collapsing the code block in Live Preview
-    wrap.addEventListener('mousedown', (e) => e.stopPropagation());
-    wrap.addEventListener('click', (e) => e.stopPropagation());
+    // Prevent clicks/pointerdowns inside our interactive widget from collapsing the code block in Live Preview
+    if (!this.readOnly) {
+      wrap.addEventListener('pointerdown', (e) => e.stopPropagation());
+      wrap.addEventListener('mousedown', (e) => e.stopPropagation());
+      wrap.addEventListener('click', (e) => e.stopPropagation());
+    }
 
-    // 1. Pink Uppercase Header (editable inline!)
+    // 1. Pink Uppercase Header (editable inline in Live Preview!)
     const head = wrap.createDiv({ cls: 'aster-widget-head' });
     const titleWrap = head.createDiv({ cls: 'aster-widget-title-wrap' });
     const iconSpan = titleWrap.createSpan({ cls: 'aster-widget-icon' });
     iconSpan.innerHTML = this.kind === 'case' ? CASE_SVG : TABLE_SVG;
 
-    const titleEl = titleWrap.createSpan({ cls: 'aster-widget-title', text: this.data.title || (this.kind === 'case' ? 'Case Study' : 'Table') });
-    titleEl.setAttribute('contenteditable', 'true');
-    titleEl.setAttribute('spellcheck', 'false');
-    titleEl.title = 'Click to edit title';
-    titleEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); titleEl.blur(); }
+    const titleEl = titleWrap.createSpan({
+      cls: 'aster-widget-title',
+      text: this.data.title || (this.kind === 'case' ? 'Case Study' : 'Table')
     });
-    titleEl.addEventListener('blur', () => {
-      const next = titleEl.innerText.replace(/\r?\n/g, ' ').trim();
-      if (next !== this.data.title) {
-        this.data.title = next;
-        this.save(false);
-      }
-    });
+    if (!this.readOnly) {
+      titleEl.setAttribute('contenteditable', 'true');
+      titleEl.setAttribute('spellcheck', 'false');
+      titleEl.title = 'Click to edit title';
+      titleEl.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter' || e.key === 'Escape') {
+          e.preventDefault();
+          titleEl.blur();
+        }
+      });
+      titleEl.addEventListener('blur', () => {
+        const next = titleEl.innerText.replace(/\r?\n/g, ' ').trim();
+        if (next !== this.data.title) {
+          this.data.title = next;
+          this.save(false);
+        }
+      });
+    }
 
     // 2. Main Card (Case card or Rounded Table Shell)
     const colCount = this.data.headers.length;
     this.data.widths = normalizeWidths(this.data.widths, colCount);
+    if (!Array.isArray(this.data.aligns) || this.data.aligns.length !== colCount) {
+      this.data.aligns = Array.from({ length: colCount }, () => null);
+    }
 
     let tableParent;
     if (this.kind === 'case') {
       const card = wrap.createDiv({ cls: 'aster-case-card' });
-      const bodyEl = card.createDiv({ cls: 'aster-case-body', text: this.data.body });
-      bodyEl.setAttribute('contenteditable', 'true');
-      bodyEl.title = 'Click to edit case summary';
-      bodyEl.addEventListener('blur', () => {
-        const next = bodyEl.innerText.replace(/\r\n/g, '\n').trim();
-        if (next !== this.data.body) {
-          this.data.body = next;
-          this.save(false);
-        }
-      });
+      const bodyEl = card.createDiv({ cls: 'aster-case-body' });
+      this.bindRichCaseBody(bodyEl);
       tableParent = card;
     } else {
       const shellCls = [
@@ -353,33 +582,46 @@ class AstrolabeWidget {
       return col;
     });
 
-    const allCellInners = [];
+    const cellEntries = [];
+    const colAlignAt = (colIdx) => this.data.aligns[colIdx] || '';
 
     // Header Row
     const thead = table.createEl('thead');
     const hTr = thead.createEl('tr');
     this.data.headers.forEach((hText, colIdx) => {
       const th = hTr.createEl('th');
-      const inner = this.makeEditableCell(th, hText, (val) => {
-        if (val !== this.data.headers[colIdx]) {
-          this.data.headers[colIdx] = val;
-          this.save(false);
-        }
-      }, () => allCellInners);
-      allCellInners.push(inner);
+      if (colAlignAt(colIdx)) th.style.textAlign = colAlignAt(colIdx);
+      const entry = this.makeEditableCell(
+        th,
+        -1,
+        colIdx,
+        () => this.data.headers[colIdx],
+        (val, persist) => {
+          if (val !== this.data.headers[colIdx]) {
+            this.data.headers[colIdx] = val;
+            this.dirty = true;
+          }
+          if (persist && this.dirty) this.save(false);
+        },
+        () => cellEntries
+      );
+      cellEntries.push(entry);
 
-      if (colIdx < colCount - 1) {
-        this.attachResizer(th, colIdx, table, colEls);
-      }
-      if (colCount > 1) {
-        const del = th.createEl('button', { cls: 'aster-del-btn', text: '×' });
-        del.type = 'button';
-        del.title = 'Delete column';
-        del.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          this.deleteCol(colIdx);
-        });
+      if (!this.readOnly) {
+        if (colIdx < colCount - 1) {
+          this.attachResizer(th, colIdx, table, colEls);
+        }
+        if (colCount > 1) {
+          const del = th.createEl('button', { cls: 'aster-del-btn', text: '×' });
+          del.type = 'button';
+          del.title = 'Delete column';
+          this.stopBlockCollapse(del, true);
+          del.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            this.deleteCol(colIdx);
+          });
+        }
       }
     });
 
@@ -389,42 +631,58 @@ class AstrolabeWidget {
       const tr = tbody.createEl('tr');
       rowCells.forEach((cText, colIdx) => {
         const td = tr.createEl('td');
-        const inner = this.makeEditableCell(td, cText, (val) => {
-          if (val !== this.data.rows[rowIdx][colIdx]) {
-            this.data.rows[rowIdx][colIdx] = val;
-            this.save(false);
-          }
-        }, () => allCellInners);
-        allCellInners.push(inner);
+        if (colAlignAt(colIdx)) td.style.textAlign = colAlignAt(colIdx);
+        const entry = this.makeEditableCell(
+          td,
+          rowIdx,
+          colIdx,
+          () => this.data.rows[rowIdx][colIdx],
+          (val, persist) => {
+            if (val !== this.data.rows[rowIdx][colIdx]) {
+              this.data.rows[rowIdx][colIdx] = val;
+              this.dirty = true;
+            }
+            if (persist && this.dirty) this.save(false);
+          },
+          () => cellEntries
+        );
+        cellEntries.push(entry);
 
-        if (colIdx < colCount - 1) {
-          this.attachResizer(td, colIdx, table, colEls);
-        }
-        if (colIdx === colCount - 1 && this.data.rows.length > 1) {
-          const del = td.createEl('button', { cls: 'aster-del-btn', text: '×' });
-          del.type = 'button';
-          del.title = 'Delete row';
-          del.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            this.deleteRow(rowIdx);
-          });
+        if (!this.readOnly) {
+          if (colIdx < colCount - 1) {
+            this.attachResizer(td, colIdx, table, colEls);
+          }
+          if (colIdx === colCount - 1 && this.data.rows.length > 1) {
+            const del = td.createEl('button', { cls: 'aster-del-btn', text: '×' });
+            del.type = 'button';
+            del.title = 'Delete row';
+            this.stopBlockCollapse(del, true);
+            del.addEventListener('click', (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              this.deleteRow(rowIdx);
+            });
+          }
         }
       });
     });
 
+    if (this.readOnly) return;
+
     // 4. Hover "+ Add row" strip (bottom) & "+" Add column strip (right)
     const addRowBtn = wrap.createEl('button', { cls: 'aster-edge-add-row', text: '+ Add row' });
     addRowBtn.type = 'button';
+    this.stopBlockCollapse(addRowBtn, true);
     addRowBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      this.addRow();
+      this.addRow(false);
     });
 
     const addColBtn = wrap.createEl('button', { cls: 'aster-edge-add-col', text: '+' });
     addColBtn.type = 'button';
     addColBtn.title = 'Add column';
+    this.stopBlockCollapse(addColBtn, true);
     addColBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -438,9 +696,11 @@ class AstrolabeWidget {
       text: this.adjustOpen ? '✦ Hide Adjust' : (this.kind === 'case' ? '✦ Adjust Case' : '✦ Adjust Table')
     });
     adjBtn.type = 'button';
+    this.stopBlockCollapse(adjBtn, true);
     adjBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      this.flushActiveEdit();
       this.adjustOpen = !this.adjustOpen;
       const key = this.getAdjustKey();
       if (key) {
@@ -453,43 +713,262 @@ class AstrolabeWidget {
     if (this.adjustOpen) {
       this.renderUnderPanel(wrap);
     }
+
+    // If Tab on the last cell appended a new row, focus its first cell immediately
+    if (this.pendingFocusCell) {
+      const target = this.pendingFocusCell;
+      this.pendingFocusCell = null;
+      const match = cellEntries.find(c => c.rowIdx === target.rowIdx && c.colIdx === target.colIdx);
+      if (match) window.requestAnimationFrame(() => match.startEdit(true));
+    }
   }
 
-  makeEditableCell(cellEl, text, onSave, getAllInners) {
-    const inner = cellEl.createDiv({ cls: 'aster-cell-inner', text });
-    inner.setAttribute('contenteditable', 'true');
-    inner.addEventListener('keydown', (e) => {
+  bindRichCaseBody(bodyEl) {
+    this.renderMarkdownInto(bodyEl, this.data.body);
+    if (this.readOnly) return;
+    bodyEl.title = 'Click to edit case summary (supports Markdown & LaTeX)';
+
+    const startEdit = () => {
+      if (bodyEl.classList.contains('is-editing')) return;
+      this.flushActiveEdit(true);
+      bodyEl.classList.add('is-editing');
+      bodyEl.setAttribute('contenteditable', 'true');
+      bodyEl.textContent = this.data.body || '';
+      bodyEl.focus();
+      this.placeCaretAtEnd(bodyEl);
+
+      let committed = false;
+      const commit = (cancel, deferSave) => {
+        if (committed) return;
+        committed = true;
+        if (this.activeCommit === commit) this.activeCommit = null;
+        const next = cancel ? this.data.body : bodyEl.innerText.replace(/\r\n/g, '\n').replace(/\u00a0/g, ' ').trim();
+        bodyEl.removeAttribute('contenteditable');
+        bodyEl.classList.remove('is-editing');
+        bodyEl.removeEventListener('keydown', onKey);
+        bodyEl.removeEventListener('blur', onBlur);
+        if (!cancel && next !== this.data.body) {
+          this.data.body = next;
+          this.dirty = true;
+        }
+        if (!deferSave && this.dirty) this.save(false);
+        this.renderMarkdownInto(bodyEl, this.data.body);
+      };
+
+      const onBlur = () => commit(false, false);
+
+      const onKey = (e) => {
+        e.stopPropagation();
+        const mod = e.metaKey || e.ctrlKey;
+        if (mod && (e.key === 'a' || e.key === 'A')) {
+          e.preventDefault();
+          const range = document.createRange();
+          range.selectNodeContents(bodyEl);
+          const sel = window.getSelection();
+          if (sel) { sel.removeAllRanges(); sel.addRange(range); }
+          return;
+        }
+        if (e.key === 'Escape' || (mod && e.key === 'Enter')) {
+          e.preventDefault();
+          commit(false, false);
+        }
+      };
+
+      this.activeCommit = commit;
+      bodyEl.addEventListener('keydown', onKey);
+      bodyEl.addEventListener('blur', onBlur);
+    };
+
+    bodyEl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      if ((e.metaKey || e.ctrlKey) && e.target && e.target.closest && e.target.closest('a')) return;
+      if (bodyEl.classList.contains('is-editing')) return;
+      e.preventDefault();
       e.stopPropagation();
-      if (e.key === 'Tab') {
-        e.preventDefault();
-        onSave(inner.innerText);
-        const list = getAllInners();
-        const cur = list.indexOf(inner);
-        const next = list[cur + (e.shiftKey ? -1 : 1)];
-        if (next) next.focus();
-      } else if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        inner.blur();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        inner.blur();
+      startEdit();
+    });
+  }
+
+  placeCaretAtEnd(el) {
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(false);
+      const sel = window.getSelection();
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(range);
       }
-    });
-    inner.addEventListener('blur', () => {
-      onSave(inner.innerText);
-    });
-    return inner;
+    } catch (_) {}
+  }
+
+  makeEditableCell(cellEl, rowIdx, colIdx, getVal, onSave, getEntries) {
+    const inner = cellEl.createDiv({ cls: 'aster-cell-inner' });
+    this.renderMarkdownInto(inner, getVal());
+
+    const startEdit = (selectAll) => {
+      if (this.readOnly || inner.classList.contains('is-editing')) return;
+      // Switching to another cell inside this same widget: defer file save so no mid-edit DOM tear-down occurs
+      this.flushActiveEdit(true);
+      const initialVal = getVal();
+      inner.classList.add('is-editing');
+      inner.setAttribute('contenteditable', 'true');
+      inner.textContent = initialVal;
+      inner.focus();
+      if (selectAll) {
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(inner);
+          const sel = window.getSelection();
+          if (sel) { sel.removeAllRanges(); sel.addRange(range); }
+        } catch (_) {}
+      } else {
+        this.placeCaretAtEnd(inner);
+      }
+
+      let committed = false;
+      const commit = (cancel, deferSave) => {
+        if (committed) return;
+        committed = true;
+        if (this.activeCommit === commit) this.activeCommit = null;
+        const raw = cancel ? initialVal : inner.innerText.replace(/\r\n/g, '\n').replace(/\u00a0/g, ' ').replace(/\n$/, '');
+        inner.removeAttribute('contenteditable');
+        inner.classList.remove('is-editing');
+        inner.removeEventListener('keydown', onKey);
+        inner.removeEventListener('blur', onBlur);
+        if (!cancel) {
+          onSave(raw, !deferSave);
+        } else if (!deferSave && this.dirty) {
+          this.save(false);
+        }
+        this.renderMarkdownInto(inner, getVal());
+      };
+
+      const onBlur = () => commit(false, false);
+
+      const onKey = (e) => {
+        e.stopPropagation();
+        const mod = e.metaKey || e.ctrlKey;
+        if (mod && (e.key === 'a' || e.key === 'A')) {
+          e.preventDefault();
+          const range = document.createRange();
+          range.selectNodeContents(inner);
+          const sel = window.getSelection();
+          if (sel) { sel.removeAllRanges(); sel.addRange(range); }
+          return;
+        }
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          const entries = getEntries();
+          const curIdx = entries.findIndex(x => x.inner === inner);
+          const nextIdx = curIdx + (e.shiftKey ? -1 : 1);
+          if (nextIdx >= 0 && nextIdx < entries.length) {
+            commit(false, true);
+            entries[nextIdx].startEdit(true);
+          } else if (!e.shiftKey && nextIdx >= entries.length) {
+            // Spreadsheet flow: Tab at last cell adds a new row (deferred save until editing leaves)
+            commit(false, true);
+            this.addRow(true);
+          } else {
+            commit(false, false);
+          }
+        } else if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          commit(false, false);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          commit(true, false);
+        }
+      };
+
+      this.activeCommit = commit;
+      inner.addEventListener('keydown', onKey);
+      inner.addEventListener('blur', onBlur);
+    };
+
+    if (!this.readOnly) {
+      cellEl.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        if (e.target && e.target.closest && e.target.closest('.aster-col-resizer, .aster-del-btn')) return;
+        if ((e.metaKey || e.ctrlKey) && e.target && e.target.closest && e.target.closest('a')) return;
+        if (inner.classList.contains('is-editing')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        startEdit(false);
+      });
+
+      cellEl.addEventListener('contextmenu', (e) => {
+        if (inner.classList.contains('is-editing')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.openCellContextMenu(e, rowIdx, colIdx);
+      });
+    }
+
+    return { inner, rowIdx, colIdx, startEdit };
+  }
+
+  openCellContextMenu(e, rowIdx, colIdx) {
+    const menu = new Menu();
+    const colCount = this.data.headers.length;
+    const rowCount = this.data.rows.length;
+    const curAlign = this.data.aligns[colIdx] || 'left';
+
+    if (rowIdx >= 0) {
+      menu.addItem(i => i.setTitle('Insert row above').setIcon('arrow-up').onClick(() => this.insertRowAt(rowIdx)));
+      menu.addItem(i => i.setTitle('Insert row below').setIcon('arrow-down').onClick(() => this.insertRowAt(rowIdx + 1)));
+      if (rowIdx > 0) {
+        menu.addItem(i => i.setTitle('Move row up').setIcon('move-up').onClick(() => this.moveRow(rowIdx, rowIdx - 1)));
+      }
+      if (rowIdx < rowCount - 1) {
+        menu.addItem(i => i.setTitle('Move row down').setIcon('move-down').onClick(() => this.moveRow(rowIdx, rowIdx + 1)));
+      }
+      menu.addSeparator();
+    }
+
+    menu.addItem(i => i.setTitle('Insert column left').setIcon('arrow-left').onClick(() => this.insertColAt(colIdx)));
+    menu.addItem(i => i.setTitle('Insert column right').setIcon('arrow-right').onClick(() => this.insertColAt(colIdx + 1)));
+    if (colIdx > 0) {
+      menu.addItem(i => i.setTitle('Move column left').setIcon('move-left').onClick(() => this.moveCol(colIdx, colIdx - 1)));
+    }
+    if (colIdx < colCount - 1) {
+      menu.addItem(i => i.setTitle('Move column right').setIcon('move-right').onClick(() => this.moveCol(colIdx, colIdx + 1)));
+    }
+
+    menu.addSeparator();
+    for (const [title, icon, val] of [
+      ['Align left', 'align-left', 'left'],
+      ['Align center', 'align-center', 'center'],
+      ['Align right', 'align-right', 'right']
+    ]) {
+      menu.addItem(i => i.setTitle(title).setIcon(icon).setChecked(curAlign === val).onClick(() => this.setColAlign(colIdx, val)));
+    }
+
+    menu.addSeparator();
+    if (rowIdx >= 0 && rowCount > 1) {
+      menu.addItem(i => i.setTitle('Delete row').setIcon('trash-2').onClick(() => this.deleteRow(rowIdx)));
+    }
+    if (colCount > 1) {
+      menu.addItem(i => i.setTitle('Delete column').setIcon('trash-2').onClick(() => this.deleteCol(colIdx)));
+    }
+    menu.addItem(i => i.setTitle(this.kind === 'case' ? 'Delete Case card' : 'Delete Table').setIcon('trash').onClick(() => this.deleteBlock()));
+
+    menu.showAtMouseEvent(e);
   }
 
   attachResizer(cellEl, colIdx, tableEl, colEls) {
     const handle = cellEl.createDiv({ cls: 'aster-col-resizer' });
     handle.title = 'Drag to resize column';
-    handle.addEventListener('mousedown', (startEv) => {
+    handle.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+    handle.addEventListener('pointerdown', (startEv) => {
+      if (startEv.button !== 0) return;
       startEv.preventDefault();
       startEv.stopPropagation();
+      this.flushActiveEdit();
       const totalWidth = tableEl.getBoundingClientRect().width;
       if (!totalWidth) return;
 
+      try { handle.setPointerCapture(startEv.pointerId); } catch (_) {}
       handle.classList.add('is-dragging');
       const badge = document.createElement('div');
       badge.className = 'aster-resize-badge';
@@ -514,15 +993,17 @@ class AstrolabeWidget {
       };
 
       const onUp = () => {
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
+        handle.removeEventListener('pointermove', onMove);
+        handle.removeEventListener('pointerup', onUp);
+        handle.removeEventListener('pointercancel', onUp);
         handle.classList.remove('is-dragging');
         badge.remove();
         this.save(false);
       };
 
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
+      handle.addEventListener('pointermove', onMove);
+      handle.addEventListener('pointerup', onUp);
+      handle.addEventListener('pointercancel', onUp);
     });
   }
 
@@ -562,41 +1043,102 @@ class AstrolabeWidget {
       }));
     }
 
-    const actSec = this.plugin.makeSection(panel, 'Rows & Columns');
+    const actSec = this.plugin.makeSection(panel, 'Rows, Columns & Actions (right-click any cell for more)');
     const actRow = actSec.createDiv({ cls: 'aster-pills' });
-    actRow.appendChild(this.plugin.makeSimplePill('+ Add Row', () => this.addRow()));
+    actRow.appendChild(this.plugin.makeSimplePill('+ Add Row', () => this.addRow(false)));
     actRow.appendChild(this.plugin.makeSimplePill('+ Add Column', () => this.addCol()));
+    const delPill = this.plugin.makeSimplePill(this.kind === 'case' ? 'Delete Case' : 'Delete Table', () => this.deleteBlock());
+    delPill.classList.add('is-danger');
+    actRow.appendChild(delPill);
   }
 
-  addRow() {
+  addRow(focusFirstCell) {
+    this.flushActiveEdit(!!focusFirstCell);
+    const newRowIdx = this.data.rows.length;
     this.data.rows.push(Array.from({ length: this.data.headers.length }, () => ''));
+    if (focusFirstCell) {
+      this.dirty = true;
+      this.pendingFocusCell = { rowIdx: newRowIdx, colIdx: 0 };
+      this.render();
+      return;
+    }
+    this.save(true);
+  }
+
+  insertRowAt(idx) {
+    this.flushActiveEdit();
+    this.data.rows.splice(idx, 0, Array.from({ length: this.data.headers.length }, () => ''));
+    this.save(true);
+  }
+
+  moveRow(fromIdx, toIdx) {
+    this.flushActiveEdit();
+    const [row] = this.data.rows.splice(fromIdx, 1);
+    this.data.rows.splice(toIdx, 0, row);
     this.save(true);
   }
 
   addCol() {
-    const nextIdx = this.data.headers.length + 1;
-    this.data.headers.push(`Column ${nextIdx}`);
-    this.data.rows.forEach(r => r.push(''));
+    this.insertColAt(this.data.headers.length);
+  }
+
+  insertColAt(idx) {
+    this.flushActiveEdit();
+    const nextNum = this.data.headers.length + 1;
+    this.data.headers.splice(idx, 0, `Column ${nextNum}`);
+    this.data.rows.forEach(r => r.splice(idx, 0, ''));
+    this.data.aligns.splice(idx, 0, null);
     this.data.widths = normalizeWidths(null, this.data.headers.length);
     this.save(true);
   }
 
+  moveCol(fromIdx, toIdx) {
+    this.flushActiveEdit();
+    const [h] = this.data.headers.splice(fromIdx, 1);
+    this.data.headers.splice(toIdx, 0, h);
+    this.data.rows.forEach(r => {
+      const [c] = r.splice(fromIdx, 1);
+      r.splice(toIdx, 0, c);
+    });
+    const [w] = this.data.widths.splice(fromIdx, 1);
+    this.data.widths.splice(toIdx, 0, w);
+    const [a] = this.data.aligns.splice(fromIdx, 1);
+    this.data.aligns.splice(toIdx, 0, a);
+    this.save(true);
+  }
+
+  setColAlign(colIdx, val) {
+    this.flushActiveEdit();
+    this.data.aligns[colIdx] = val === 'left' ? null : val;
+    this.save(true);
+  }
+
   deleteRow(idx) {
+    this.flushActiveEdit();
     if (this.data.rows.length <= 1) return;
     this.data.rows.splice(idx, 1);
     this.save(true);
   }
 
   deleteCol(idx) {
+    this.flushActiveEdit();
     if (this.data.headers.length <= 1) return;
     this.data.headers.splice(idx, 1);
     this.data.rows.forEach(r => r.splice(idx, 1));
     this.data.widths.splice(idx, 1);
+    this.data.aligns.splice(idx, 1);
     this.data.widths = normalizeWidths(this.data.widths, this.data.headers.length);
     this.save(true);
   }
 
-  destroy() {}
+  destroy() {
+    this.flushActiveEdit(false);
+    if (this.dirty) this.save(false);
+    if (this.mdComponent) {
+      this.mdComponent.unload();
+      this.mdComponent = null;
+    }
+  }
 }
 
 // ===========================================================================
@@ -605,6 +1147,8 @@ class AstrolabeWidget {
 
 class AstrolabePlugin extends Plugin {
   async onload() {
+    this._writeChain = Promise.resolve();
+    this.lastMarkdownView = null;
     this.data = Object.assign({ showBar: true }, await this.loadData());
     this.popoverEl = null;
     this.barEl = null;
@@ -713,6 +1257,8 @@ class AstrolabePlugin extends Plugin {
     this.buildFloatingBar();
 
     this.registerEvent(this.app.workspace.on('active-leaf-change', () => {
+      const mv = this.app.workspace.getActiveViewOfType(MarkdownView);
+      if (mv) this.lastMarkdownView = mv;
       this.refreshContextChip();
       this.positionStudioBar();
       this.scheduleScan();
@@ -771,8 +1317,21 @@ class AstrolabePlugin extends Plugin {
     }, 180);
   }
 
+  queueWrite(task) {
+    this._writeChain = this._writeChain.then(task, task);
+    return this._writeChain;
+  }
+
   getActiveMarkdownView() {
-    return this.app.workspace.getActiveViewOfType(MarkdownView);
+    const active = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (active) {
+      this.lastMarkdownView = active;
+      return active;
+    }
+    if (this.lastMarkdownView && this.lastMarkdownView.leaf && this.lastMarkdownView.containerEl && this.lastMarkdownView.containerEl.isConnected) {
+      return this.lastMarkdownView;
+    }
+    return null;
   }
 
   // =========================================================================
@@ -789,6 +1348,14 @@ class AstrolabePlugin extends Plugin {
       b.type = 'button';
       b.className = 'aster-studio-btn' + (cls ? ' ' + cls : '');
       b.textContent = label;
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      b.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
       b.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -1682,7 +2249,17 @@ class AstrolabePlugin extends Plugin {
       b.type = 'button';
       b.className = 'aster-pill' + (item.id === activeId ? ' is-active' : '');
       b.textContent = item.label;
-      b.addEventListener('click', () => {
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      b.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
         buttons.forEach(x => x.classList.remove('is-active'));
         b.classList.add('is-active');
         onSelect(item.id);
@@ -1699,7 +2276,19 @@ class AstrolabePlugin extends Plugin {
     b.type = 'button';
     b.className = 'aster-pill';
     b.textContent = label;
-    b.addEventListener('click', onClick);
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    b.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    b.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onClick(e);
+    });
     return b;
   }
 }

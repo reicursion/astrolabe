@@ -107,6 +107,20 @@
   padding-right: 24px; /* Room for hover + Add Column strip */
 }
 
+.aster-widget.is-readonly {
+  padding-right: 0;
+}
+
+.aster-widget.is-readonly .aster-widget-title,
+.aster-widget.is-readonly .aster-case-body,
+.aster-widget.is-readonly .aster-cell-inner {
+  cursor: default;
+}
+
+.aster-widget.is-readonly .aster-grid :is(th, td):hover .aster-cell-inner {
+  box-shadow: none;
+}
+
 /* Pink uppercase header row (matches Aster [!case] & [!table] design) */
 .aster-widget-head {
   display: flex;
@@ -185,7 +199,12 @@
   cursor: text;
   outline: none;
   min-height: 2.2em;
+}
+
+.aster-case-body.is-editing {
   white-space: pre-wrap;
+  background-color: var(--aster-bg, var(--background-primary));
+  box-shadow: inset 0 0 0 1.5px var(--aster-hot, var(--interactive-accent));
 }
 
 .aster-case-body:empty::before {
@@ -201,6 +220,33 @@
 .aster-case-body:focus {
   background-color: var(--aster-bg, var(--background-primary));
   box-shadow: inset 0 0 0 1.5px var(--aster-hot, var(--interactive-accent));
+}
+
+/* Rendered Markdown inside cells & case summary */
+.aster-md-render > :first-child {
+  margin-top: 0 !important;
+}
+
+.aster-md-render > :last-child {
+  margin-bottom: 0 !important;
+}
+
+.aster-md-render p {
+  margin: 0.35em 0;
+}
+
+.aster-md-render ul,
+.aster-md-render ol {
+  margin: 0.3em 0;
+  padding-inline-start: 1.35em;
+}
+
+.aster-md-render li {
+  margin: 0.15em 0;
+}
+
+.aster-grid th .aster-md-render p {
+  margin: 0;
 }
 
 /* Interactive Table Grid (shared by aster-case bottom boxes and aster-table) */
@@ -320,9 +366,18 @@
   box-sizing: border-box;
   outline: none;
   cursor: text;
-  white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.5;
+}
+
+.aster-cell-inner.is-editing {
+  white-space: pre-wrap;
+  background-color: var(--aster-bg, var(--background-primary)) !important;
+  color: var(--aster-ink, var(--text-normal)) !important;
+  box-shadow: inset 0 0 0 2px var(--aster-hot, #cc7b91) !important;
+  text-transform: none !important;
+  letter-spacing: normal !important;
+  font-weight: 400 !important;
 }
 
 .aster-case-card .aster-grid th .aster-cell-inner {
@@ -678,6 +733,15 @@
   border-color: var(--aster-hot, var(--interactive-accent));
   color: var(--aster-on, var(--text-on-accent));
   font-weight: 600;
+}
+
+.aster-pill.is-danger {
+  color: var(--aster-red, #d44c47);
+}
+
+.aster-pill.is-danger:hover {
+  background-color: var(--aster-red-bg, #fdebec);
+  border-color: var(--aster-red, #d44c47);
 }
 
 .aster-dot {

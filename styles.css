@@ -2716,6 +2716,41 @@ body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-ty
   stroke-width: 1.85;
 }
 
+.aster-nav-icon.is-fill-outline svg,
+.aster-ip-icon-btn.is-fill-outline svg {
+  fill: none;
+}
+
+.aster-nav-icon.is-fill-soft svg,
+.aster-ip-icon-btn.is-fill-soft svg {
+  fill: color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.aster-nav-icon.is-fill-solid svg,
+.aster-ip-icon-btn.is-fill-solid svg {
+  fill: currentColor;
+}
+
+.nav-folder-title.aster-has-pill,
+.nav-file-title.aster-has-pill,
+.aster-ip-preview.aster-has-pill {
+  background-color: color-mix(in srgb, var(--aster-item-color) 11%, transparent) !important;
+  border-radius: 7px;
+}
+
+.nav-folder-title.aster-has-pill:hover,
+.nav-file-title.aster-has-pill:hover {
+  background-color: color-mix(in srgb, var(--aster-item-color) 17%, transparent) !important;
+}
+
+.nav-folder.aster-has-group {
+  background-color: color-mix(in srgb, var(--aster-item-color) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--aster-item-color) 20%, transparent);
+  border-radius: 10px;
+  padding: 3px;
+  margin: 2px 0;
+}
+
 .aster-nav-icon.is-emoji {
   font-size: 13px;
   line-height: 1;

@@ -226,6 +226,9 @@ const DEFAULT_SETTINGS = {
   boardSmooth: 1,
   showFileIcons: true,
   fileIconColor: '',
+  fileIconFill: 'soft',
+  fileBgStyle: 'pill',
+  fileColorPalette: 'gleam',
   fileIcons: {},
   styleLearner: JSON.parse(JSON.stringify(DEFAULT_STYLE_LEARNER)),
   aiPolish: Object.assign({}, DEFAULT_AI_POLISH)
@@ -242,19 +245,42 @@ const EXPLORER_ICON_CHOICES = [
   'lock', 'shield', 'alert-triangle', 'help-circle', 'message-square', 'quote', 'feather', 'leaf'
 ];
 
-const EXPLORER_COLOR_SWATCHES = [
-  { label: 'Default', value: '' },
-  { label: 'Rose',    value: '#b56178' },
-  { label: 'Red',     value: '#d44c47' },
-  { label: 'Coral',   value: '#cf7020' },
-  { label: 'Amber',   value: '#c79244' },
-  { label: 'Sage',    value: '#448361' },
-  { label: 'Teal',    value: '#458a85' },
-  { label: 'Cobalt',  value: '#5d87a4' },
-  { label: 'Plum',    value: '#8a74b8' },
-  { label: 'Slate',   value: '#5f7488' },
-  { label: 'Muted',   value: '#85837d' }
-];
+const EXPLORER_COLOR_SETS = {
+  gleam: [
+    { label: 'Default', value: '' },
+    { label: 'Blue',    value: '#337ea9' },
+    { label: 'Teal',    value: '#2f8f8a' },
+    { label: 'Green',   value: '#448361' },
+    { label: 'Yellow',  value: '#cb912f' },
+    { label: 'Sun',     value: '#e5a812' },
+    { label: 'Orange',  value: '#cf7020' },
+    { label: 'Red',     value: '#d44c47' },
+    { label: 'Purple',  value: '#8a66ad' },
+    { label: 'Pink',    value: '#c0567f' },
+    { label: 'Slate',   value: '#5f7488' },
+    { label: 'Brown',   value: '#94694f' },
+    { label: 'Steel',   value: '#6d83b0' },
+    { label: 'Gray',    value: '#85837d' }
+  ],
+  mist: [
+    { label: 'Default',     value: '' },
+    { label: 'Blue Mist',   value: '#5e8fa8' },
+    { label: 'Teal Mist',   value: '#5b9995' },
+    { label: 'Green Mist',  value: '#69967d' },
+    { label: 'Yellow Mist', value: '#c7a265' },
+    { label: 'Sun Mist',    value: '#d4b157' },
+    { label: 'Orange Mist', value: '#c78654' },
+    { label: 'Red Mist',    value: '#bf726f' },
+    { label: 'Purple Mist', value: '#9b83b5' },
+    { label: 'Pink Mist',   value: '#bf7a95' },
+    { label: 'Slate Mist',  value: '#7d8d9c' },
+    { label: 'Brown Mist',  value: '#a38470' },
+    { label: 'Steel Mist',  value: '#899ab8' },
+    { label: 'Gray Mist',   value: '#9c9a95' }
+  ]
+};
+
+const EXPLORER_COLOR_SWATCHES = EXPLORER_COLOR_SETS.gleam;
 
 function parseCalloutLine(line) {
   const m = CALLOUT_RE.exec(line);
@@ -6463,6 +6489,18 @@ class AstrolabePlugin extends Plugin {
     return html;
   }
 
+  findInheritedExplorerStyle(path, customMap) {
+    if (!path || !customMap) return null;
+    let idx = path.lastIndexOf('/');
+    while (idx > 0) {
+      const parent = path.slice(0, idx);
+      const entry = customMap[parent];
+      if (entry && entry.inheritChildren && entry.color) return entry;
+      idx = parent.lastIndexOf('/');
+    }
+    return null;
+  }
+
   decorateFileExplorer() {
     const enabled = this.data.showFileIcons !== false;
     const explorers = document.querySelectorAll('.workspace-leaf-content[data-type="file-explorer"]');
@@ -6470,6 +6508,8 @@ class AstrolabePlugin extends Plugin {
 
     const customMap = this.data.fileIcons || {};
     const globalColor = (this.data.fileIconColor || '').trim();
+    const globalFill = this.data.fileIconFill || 'soft';
+    const globalBg = this.data.fileBgStyle || 'pill';
 
     this._mutatingDom = true;
     try {
@@ -6485,20 +6525,33 @@ class AstrolabePlugin extends Plugin {
           if (!contentEl) continue;
 
           const custom = customMap[path] || null;
+          const inherited = (!custom || !custom.color) ? this.findInheritedExplorerStyle(path, customMap) : null;
           let iconEl = titleEl.querySelector(':scope > .aster-nav-icon');
+          const isFolder = titleEl.classList.contains('nav-folder-title');
+          const folderWrap = isFolder ? titleEl.parentElement : null;
 
-          if (!enabled && !custom) {
+          if (!enabled && !custom && !inherited) {
             if (iconEl) iconEl.remove();
             contentEl.style.removeProperty('color');
+            titleEl.classList.remove('aster-has-pill');
+            titleEl.style.removeProperty('--aster-item-color');
+            if (folderWrap) {
+              folderWrap.classList.remove('aster-has-group');
+              folderWrap.style.removeProperty('--aster-item-color');
+            }
             continue;
           }
 
-          const isFolder = titleEl.classList.contains('nav-folder-title');
-          const isCollapsed = isFolder && titleEl.parentElement && titleEl.parentElement.classList.contains('is-collapsed');
+          const isCollapsed = isFolder && folderWrap && folderWrap.classList.contains('is-collapsed');
           const iconName = (custom && custom.icon) || this.getDefaultExplorerIcon(path, isFolder, isCollapsed);
-          const color = (custom && custom.color) || globalColor || '';
-          const colorLabel = !!(custom && custom.colorLabel && custom.color);
-          const sig = `${iconName}|${color}|${colorLabel ? 1 : 0}`;
+          const ownColor = (custom && custom.color) || '';
+          const color = ownColor || (inherited && inherited.color) || globalColor || '';
+          const fillMode = (custom && custom.fill) || (inherited && inherited.fill) || globalFill || 'outline';
+          const bgMode = ownColor ? ((custom && custom.bgStyle) || globalBg || 'none') : 'none';
+          const colorLabel = !!(custom && custom.colorLabel && ownColor);
+          const showGroup = !!(isFolder && !isCollapsed && ownColor && bgMode === 'group');
+          const showPill = !!(ownColor && (bgMode === 'pill' || (bgMode === 'group' && (!isFolder || isCollapsed))));
+          const sig = `${iconName}|${color}|${fillMode}|${colorLabel ? 1 : 0}|${showPill ? 1 : 0}|${showGroup ? 1 : 0}`;
 
           if (iconEl && iconEl.dataset.asterSig === sig) continue;
 
@@ -6510,6 +6563,10 @@ class AstrolabePlugin extends Plugin {
 
           iconEl.dataset.asterSig = sig;
           iconEl.classList.toggle('is-colored', !!color);
+          iconEl.classList.toggle('is-fill-outline', fillMode === 'outline');
+          iconEl.classList.toggle('is-fill-soft', fillMode === 'soft');
+          iconEl.classList.toggle('is-fill-solid', fillMode === 'solid');
+
           if (color) iconEl.style.color = color;
           else iconEl.style.removeProperty('color');
 
@@ -6521,8 +6578,26 @@ class AstrolabePlugin extends Plugin {
             iconEl.classList.add('is-emoji');
           }
 
-          if (colorLabel) contentEl.style.color = custom.color;
+          if (colorLabel) contentEl.style.color = ownColor;
           else contentEl.style.removeProperty('color');
+
+          if (showPill) {
+            titleEl.style.setProperty('--aster-item-color', ownColor);
+            titleEl.classList.add('aster-has-pill');
+          } else {
+            titleEl.classList.remove('aster-has-pill');
+            titleEl.style.removeProperty('--aster-item-color');
+          }
+
+          if (folderWrap) {
+            if (showGroup) {
+              folderWrap.style.setProperty('--aster-item-color', ownColor);
+              folderWrap.classList.add('aster-has-group');
+            } else {
+              folderWrap.classList.remove('aster-has-group');
+              folderWrap.style.removeProperty('--aster-item-color');
+            }
+          }
         }
       });
     } finally {
@@ -9344,6 +9419,11 @@ class AstrolabeIconPickerModal extends Modal {
     this.icon = existing.icon || '';
     this.color = existing.color || '';
     this.colorLabel = !!existing.colorLabel;
+    this.fill = existing.fill || '';
+    this.bgStyle = existing.bgStyle || '';
+    this.inheritChildren = !!existing.inheritChildren;
+    const isMistMatch = this.color && EXPLORER_COLOR_SETS.mist.some(s => s.value && s.value.toLowerCase() === this.color.toLowerCase());
+    this.palette = isMistMatch ? 'mist' : (plugin.data.fileColorPalette || 'gleam');
     this.query = '';
   }
 
@@ -9364,8 +9444,14 @@ class AstrolabeIconPickerModal extends Modal {
     head.createEl('h3', { text: `Icon & Color — ${this.file.name || this.file.path}` });
 
     // Live Preview Strip
+    const effFill = this.fill || this.plugin.data.fileIconFill || 'soft';
+    const effBg = this.bgStyle || this.plugin.data.fileBgStyle || 'pill';
     const preview = contentEl.createDiv({ cls: 'aster-ip-preview' });
-    const prevIcon = preview.createSpan({ cls: 'aster-nav-icon' });
+    if (this.color && effBg !== 'none') {
+      preview.style.setProperty('--aster-item-color', this.color);
+      preview.classList.add('aster-has-pill');
+    }
+    const prevIcon = preview.createSpan({ cls: `aster-nav-icon is-fill-${effFill}` });
     const shownIcon = this.icon || this.plugin.getDefaultExplorerIcon(this.file.path, this.isFolder, true);
     const shownColor = this.color || this.plugin.data.fileIconColor || '';
     if (shownColor) prevIcon.style.color = shownColor;
@@ -9378,13 +9464,30 @@ class AstrolabeIconPickerModal extends Modal {
     const prevName = preview.createSpan({ cls: 'aster-ip-name', text: this.file.name || this.file.path });
     if (this.colorLabel && this.color) prevName.style.color = this.color;
 
-    // Color Swatches + Custom Color Picker
-    contentEl.createDiv({ cls: 'aster-ip-label', text: 'Color' });
+    // Color Swatches (Aster Gleam / Mist Palette) + Custom Color Picker
+    const colHead = contentEl.createDiv({ cls: 'aster-sm-head' });
+    colHead.createDiv({ cls: 'aster-ip-label', text: 'Aster Palette' });
+    const palSwitch = colHead.createDiv({ cls: 'aster-sm-modes' });
+    for (const p of [{ id: 'gleam', label: 'Gleam' }, { id: 'mist', label: 'Mist' }]) {
+      const pb = palSwitch.createEl('button', {
+        type: 'button',
+        cls: 'aster-sm-mode-btn' + (this.palette === p.id ? ' is-active' : ''),
+        text: p.label
+      });
+      pb.addEventListener('click', () => {
+        this.palette = p.id;
+        this.plugin.data.fileColorPalette = p.id;
+        this.plugin.saveData(this.plugin.data);
+        this.render();
+      });
+    }
+
+    const swatches = EXPLORER_COLOR_SETS[this.palette] || EXPLORER_COLOR_SETS.gleam;
     const colorRow = contentEl.createDiv({ cls: 'aster-ip-colors' });
-    for (const sw of EXPLORER_COLOR_SWATCHES) {
+    for (const sw of swatches) {
       const b = colorRow.createEl('button', {
         type: 'button',
-        cls: 'aster-ip-swatch' + (this.color === sw.value ? ' is-active' : ''),
+        cls: 'aster-ip-swatch' + (this.color.toLowerCase() === sw.value.toLowerCase() ? ' is-active' : ''),
         attr: { title: sw.label }
       });
       if (sw.value) {
@@ -9399,12 +9502,48 @@ class AstrolabeIconPickerModal extends Modal {
       });
     }
     const customCol = colorRow.createEl('input', { type: 'color', cls: 'aster-ip-color-input', attr: { title: 'Pick any custom color' } });
-    customCol.value = /^#[0-9a-f]{6}$/i.test(this.color) ? this.color : '#b56178';
+    customCol.value = /^#[0-9a-f]{6}$/i.test(this.color) ? this.color : '#c0567f';
     customCol.addEventListener('input', () => {
       this.color = customCol.value;
       this.render();
     });
 
+    // Icon Fill Style (Default / Outline / Soft Fill / Solid Fill)
+    contentEl.createDiv({ cls: 'aster-ip-label', text: 'Icon Style' });
+    const fillRow = contentEl.createDiv({ cls: 'aster-sm-rules' });
+    for (const opt of [
+      { id: '', label: 'Default' },
+      { id: 'outline', label: 'Outline' },
+      { id: 'soft', label: 'Soft Fill' },
+      { id: 'solid', label: 'Solid Fill' }
+    ]) {
+      const b = fillRow.createEl('button', {
+        type: 'button',
+        cls: 'aster-sm-rule-pill' + (this.fill === opt.id ? ' is-on' : ''),
+        text: opt.label
+      });
+      b.addEventListener('click', () => { this.fill = opt.id; this.render(); });
+    }
+
+    // Background Shade (Default / None / Title Pill / Folder Group)
+    contentEl.createDiv({ cls: 'aster-ip-label', text: 'Background Shade' });
+    const bgRow = contentEl.createDiv({ cls: 'aster-sm-rules' });
+    const bgOpts = [
+      { id: '', label: 'Default' },
+      { id: 'none', label: 'None' },
+      { id: 'pill', label: 'Title Pill' }
+    ];
+    if (this.isFolder) bgOpts.push({ id: 'group', label: 'Folder Group' });
+    for (const opt of bgOpts) {
+      const b = bgRow.createEl('button', {
+        type: 'button',
+        cls: 'aster-sm-rule-pill' + (this.bgStyle === opt.id ? ' is-on' : ''),
+        text: opt.label
+      });
+      b.addEventListener('click', () => { this.bgStyle = opt.id; this.render(); });
+    }
+
+    // Toggles
     const tintLabel = contentEl.createEl('label', { cls: 'aster-sm-live-toggle' });
     const tintCb = tintLabel.createEl('input', { type: 'checkbox' });
     tintCb.checked = this.colorLabel;
@@ -9413,6 +9552,16 @@ class AstrolabeIconPickerModal extends Modal {
       this.render();
     });
     tintLabel.createSpan({ text: 'Also tint file/folder name with this color' });
+
+    if (this.isFolder) {
+      const inhLabel = contentEl.createEl('label', { cls: 'aster-sm-live-toggle' });
+      const inhCb = inhLabel.createEl('input', { type: 'checkbox' });
+      inhCb.checked = this.inheritChildren;
+      inhCb.addEventListener('change', () => {
+        this.inheritChildren = inhCb.checked;
+      });
+      inhLabel.createSpan({ text: 'Inherit color on notes inside this folder' });
+    }
 
     // Search / Custom Lucide ID or Emoji
     contentEl.createDiv({ cls: 'aster-ip-label', text: 'Icon (search Lucide icons or type an emoji)' });
@@ -9431,11 +9580,10 @@ class AstrolabeIconPickerModal extends Modal {
         ? EXPLORER_ICON_CHOICES.filter(id => id.includes(q))
         : EXPLORER_ICON_CHOICES;
 
-      // If user typed a custom Lucide icon name or emoji not in the list, offer it as the first option
       if (q && !matches.includes(q)) {
         const customBtn = grid.createEl('button', {
           type: 'button',
-          cls: 'aster-ip-icon-btn' + (this.icon === this.query.trim() ? ' is-active' : ''),
+          cls: `aster-ip-icon-btn is-fill-${effFill}` + (this.icon === this.query.trim() ? ' is-active' : ''),
           attr: { title: `Use "${this.query.trim()}"` }
         });
         if (/^[a-z0-9-]+$/i.test(this.query.trim())) {
@@ -9453,7 +9601,7 @@ class AstrolabeIconPickerModal extends Modal {
       for (const id of matches) {
         const b = grid.createEl('button', {
           type: 'button',
-          cls: 'aster-ip-icon-btn' + (this.icon === id ? ' is-active' : ''),
+          cls: `aster-ip-icon-btn is-fill-${effFill}` + (this.icon === id ? ' is-active' : ''),
           attr: { title: id }
         });
         setIcon(b, id);
@@ -9488,13 +9636,16 @@ class AstrolabeIconPickerModal extends Modal {
     const saveBtn = actions.createEl('button', { type: 'button', cls: 'aster-sm-btn is-primary', text: 'Save' });
     saveBtn.addEventListener('click', async () => {
       if (!this.plugin.data.fileIcons) this.plugin.data.fileIcons = {};
-      if (!this.icon && !this.color) {
+      if (!this.icon && !this.color && !this.fill && !this.bgStyle) {
         delete this.plugin.data.fileIcons[this.file.path];
       } else {
         this.plugin.data.fileIcons[this.file.path] = {
           icon: this.icon,
           color: this.color,
-          colorLabel: this.colorLabel
+          colorLabel: this.colorLabel,
+          fill: this.fill,
+          bgStyle: this.bgStyle,
+          inheritChildren: this.inheritChildren
         };
       }
       await this.plugin.saveData(this.plugin.data);
@@ -9758,11 +9909,56 @@ class AstrolabeSettingTab extends PluginSettingTab {
         })
       );
 
+    new Setting(containerEl)
+      .setName('Default icon fill style')
+      .setDesc('Choose Outline, Soft Fill (tinted inside + crisp outline), or Solid Fill (can also be set per file/folder).')
+      .addDropdown(dd => dd
+        .addOption('outline', 'Outline')
+        .addOption('soft', 'Soft Fill (duotone)')
+        .addOption('solid', 'Solid Fill')
+        .setValue(this.plugin.data.fileIconFill || 'soft')
+        .onChange(async (val) => {
+          this.plugin.data.fileIconFill = val;
+          await this.plugin.saveData(this.plugin.data);
+          this.plugin.decorateFileExplorer();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName('Default background shade for colored items')
+      .setDesc('Add a subtle lighter shade behind color-coded files & folders (can also be overridden per item).')
+      .addDropdown(dd => dd
+        .addOption('none', 'None')
+        .addOption('pill', 'Title Pill (behind title row)')
+        .addOption('group', 'Folder Group (wraps expanded folder)')
+        .setValue(this.plugin.data.fileBgStyle || 'pill')
+        .onChange(async (val) => {
+          this.plugin.data.fileBgStyle = val;
+          await this.plugin.saveData(this.plugin.data);
+          this.plugin.decorateFileExplorer();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName('Aster color palette mood')
+      .setDesc('Switch between Gleam (bright Aster Planet & Callout Hues) and Mist (soft faded Aster tones).')
+      .addDropdown(dd => dd
+        .addOption('gleam', 'Gleam (bright)')
+        .addOption('mist', 'Mist (faded)')
+        .setValue(this.plugin.data.fileColorPalette || 'gleam')
+        .onChange(async (val) => {
+          this.plugin.data.fileColorPalette = val;
+          await this.plugin.saveData(this.plugin.data);
+          this.display();
+        })
+      );
+
     const defColSetting = new Setting(containerEl)
       .setName('Default icon color')
       .setDesc('Choose a default color for all File Explorer icons (individual file/folder colors override this).');
     const swWrap = defColSetting.controlEl.createDiv({ cls: 'aster-ip-colors' });
-    for (const sw of EXPLORER_COLOR_SWATCHES) {
+    const activeSwatches = EXPLORER_COLOR_SETS[this.plugin.data.fileColorPalette || 'gleam'] || EXPLORER_COLOR_SETS.gleam;
+    for (const sw of activeSwatches) {
       const b = swWrap.createEl('button', {
         type: 'button',
         cls: 'aster-ip-swatch' + ((this.plugin.data.fileIconColor || '') === sw.value ? ' is-active' : ''),

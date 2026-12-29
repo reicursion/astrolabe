@@ -1403,10 +1403,13 @@ function serializeDsmBlock(data) {
 }
 
 function parseRawDsmText(rawText) {
-  // Normalize PDF line breaks & soft hyphens
-  const cleaned = String(rawText || '')
+  // 1. Normalize line breaks, PDF soft hyphens, tabs, non-breaking spaces, smart dashes
+  let text = String(rawText || '')
     .replace(/\r\n/g, '\n')
-    .replace(/([a-z])-\n([a-z])/g, '$1$2')
+    .replace(/\r/g, '\n')
+    .replace(/\u00a0/g, ' ')
+    .replace(/\t+/g, ' ')
+    .replace(/([a-zA-Z])-\n([a-z])/g, '$1$2')
     .replace(/\u2013|\u2014/g, '-')
     .trim();
 
@@ -1419,55 +1422,100 @@ function parseRawDsmText(rawText) {
     criteria: []
   };
 
-  if (!cleaned) return data;
+  if (!text) return data;
 
-  // Detect ICD-10-CM code (e.g. F32.9, F41.1, F43.10, G47.00)
-  const codeMatch = /\b([FG]\d{2}(?:\.\d{1,2}[A-Z]?)?)\b/.exec(cleaned);
+  // Strip Markdown heading/bold markers around criterion/symptom labels (e.g. "**A.**", "### Title")
+  text = text
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*\s*((?:Criterion\s+)?[A-I][.:)]?)\s*\*\*/g, '$1')
+    .replace(/\*\*\s*(\d{1,2}[.)])\s*\*\*/g, '$1')
+    .replace(/__\s*((?:Criterion\s+)?[A-I][.:)]?)\s*__/g, '$1');
+
+  // 2. Join standalone label lines ("A.\nFive..." or "1.\nDepressed..." or "a.\nItem...")
+  text = text
+    .replace(/^((?:Criterion\s+)?[A-I][.:]?)\s*\n+/gm, '$1 ')
+    .replace(/^(\(?\d{1,2}[.)]|[a-h][.)]|[-•▪◦*])\s*\n+/gm, '$1 ');
+
+  // 3. Split inline flattened Criteria ("...F41.1) A. Excessive..." or "...functioning. B. The...")
+  text = text
+    .replace(/([.!?;:\)\]])\s+(Criterion\s+[A-I]\b[.:]?)/gi, '$1\n$2')
+    .replace(/([.!?;:\)\]])\s+([A-I]\.\s+(?=[A-Z]))/g, '$1\n$2');
+
+  // 4. Split inline numbered symptoms ("...condition. 1. Depressed..." or "...symptoms: 1. Restlessness...")
+  text = text.replace(/([.!?;:\)])\s+(\d{1,2}\.\s+(?=[A-Z(]))/g, '$1\n$2');
+
+  // 5. Split inline "Specify whether/if/current severity:" onto its own line
+  text = text.replace(/([.!?;])\s+(Specify\s+(?:whether|if|current\s+severity)\s*:?)/gi, '$1\n$2');
+
+  // Detect ICD-10-CM code (e.g. F32.9, F41.1, F43.10, F32.x, G47.00)
+  const codeMatch = /\b([FG]\d{2}(?:\.[0-9xX]{1,2}[A-Z]?)?)\b/.exec(text);
   if (codeMatch) data.code = codeMatch[1];
 
-  // Detect Duration (e.g. "2-week period", "at least 6 months", "for at least 1 month")
-  const durMatch = /(?:at least\s+|for\s+|during the same\s+|over\s+)?(\d+(?:\s*-\s*|\s+)(?:day|week|month|year)s?)/i.exec(cleaned);
-  if (durMatch) {
-    const norm = durMatch[1].replace(/\s*-\s*/g, ' ').replace(/\s+/g, ' ').trim();
-    data.duration = `≥ ${norm}`;
+  // Detect Duration (supports digits AND number words, e.g. "2-week", "at least 6 months", "two weeks", "more than 1 month")
+  const numWordPat = '(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten)';
+  const durRe = new RegExp(
+    `(?:at least|more than|for|during the same|over|period of)\\s+(?:a\\s+)?(${numWordPat})(?:\\s+consecutive)?(?:\\s*-\\s*|\\s+)(day|week|month|year)s?`,
+    'i'
+  );
+  const durFallbackRe = new RegExp(`\\b(${numWordPat})\\s*-\\s*(day|week|month|year)\\s+period\\b`, 'i');
+  const dm = durRe.exec(text) || durFallbackRe.exec(text);
+  if (dm) {
+    const rawN = dm[1].toLowerCase();
+    const num = WORD_TO_NUM[rawN] || parseInt(rawN, 10);
+    const unit = dm[2].toLowerCase() + (num === 1 ? '' : 's');
+    data.duration = `≥ ${num} ${unit}`;
   }
 
-  // Detect Threshold (e.g. "Five (or more)", "at least 3", "≥ 5", "six or more")
-  const threshMatch = /(?:at least\s+|≥\s*|>=?\s*)?(\b\d+\b|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)\s*(?:\(\s*or more\s*\)|or more|\+)(?:\s+of\s+the\s+following|\s+symptoms|\s+criteria)?/i.exec(cleaned);
-  if (threshMatch) {
-    const tok = threshMatch[1].toLowerCase();
+  // Detect Symptom Threshold (rejects time units like "6 months or more"!)
+  const threshRe = new RegExp(
+    `(?:at least\\s+|≥\\s*|>=?\\s*)?\\b(${numWordPat})\\b\\s*(?:\\(\\s*or more\\s*\\)|or more|\\+)(?!\\s*(?:consecutive\\s+)?(?:day|week|month|year|hour|minute|second|episode|time|occasion)s?\\b)`,
+    'ig'
+  );
+  let tm;
+  while ((tm = threshRe.exec(text)) !== null) {
+    const tok = tm[1].toLowerCase();
     const num = WORD_TO_NUM[tok] || parseInt(tok, 10);
-    if (num >= 2 && num <= 15) data.threshold = num;
+    // Check surrounding window isn't talking about age ("6 years or older")
+    const after = text.slice(tm.index, tm.index + 60).toLowerCase();
+    if (/\b(?:years?\s+old|age|older|younger)\b/.test(after)) continue;
+    if (num >= 2 && num <= 15) {
+      data.threshold = num;
+      break;
+    }
   }
 
-  // Detect required core symptom numbers like "either (1) ... or (2) ..."
+  // Detect required core symptom numbers like "either (1) depressed mood or (2) loss of interest"
   const coreIndices = new Set();
-  const coreMention = /at least one of the symptoms is (?:either\s+)?\(?(\d+)\)?[^.\n]*(?:or\s+\(?(\d+)\)?)?/i.exec(cleaned);
+  const coreMention = /(?:at least one[^.\n]*?(?:either\s+)?|must include[^.\n]*?)\(?(\d)\)?[^.\n]{0,60}?(?:or\s+\(?(\d)\)?)?/i.exec(text);
   if (coreMention) {
     if (coreMention[1]) coreIndices.add(parseInt(coreMention[1], 10));
     if (coreMention[2]) coreIndices.add(parseInt(coreMention[2], 10));
   }
 
-  const lines = cleaned.split('\n').map(l => l.trim()).filter(Boolean);
+  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
   let startIdx = 0;
 
-  // Extract title from top lines before "Diagnostic Criteria" or "A."
+  // Match UPPERCASE top-level Criterion ("A. ...", "A: ...", "Criterion A: ...") — NEVER lowercase "a."!
+  const isTopCriterion = (ln) => /^(?:Criterion\s+([A-I])(?:\s*[.:)-]|\s+)|([A-I])[.:]\s+)(.*)$/.exec(ln);
+
+  // Extract disorder title from lines before "Diagnostic Criteria" or first Criterion A
   const titleLines = [];
   while (startIdx < lines.length) {
     const ln = lines[startIdx];
-    if (/^(?:diagnostic criteria|criteria)\b/i.test(ln)) { startIdx++; break; }
-    if (/^(?:criterion\s+)?[A-I][.:]\s+/i.test(ln)) break;
+    if (/^(?:diagnostic\s+criteria|criteria)\b/i.test(ln)) { startIdx++; break; }
+    if (isTopCriterion(ln)) break;
     titleLines.push(ln);
     startIdx++;
   }
   if (titleLines.length > 0) {
     const rawTitle = titleLines[0]
       .replace(/\b\d{3}(?:\.\d+)?\b/g, '')
-      .replace(/\(\s*[FG]\d{2}(?:\.\d+)?\s*\)/g, '')
-      .replace(/\b[FG]\d{2}(?:\.\d+)?\b/g, '')
+      .replace(/\(\s*[FG]\d{2}(?:\.[0-9xX]+)?\s*\)/g, '')
+      .replace(/\b[FG]\d{2}(?:\.[0-9xX]+)?\b/g, '')
+      .replace(/[-–—:]\s*$/, '')
       .replace(/\s{2,}/g, ' ')
       .trim();
-    if (rawTitle.length >= 2 && rawTitle.length <= 90) data.title = rawTitle;
+    if (rawTitle.length >= 2 && rawTitle.length <= 100) data.title = rawTitle;
   }
 
   let cur = null;
@@ -1477,39 +1525,59 @@ function parseRawDsmText(rawText) {
   for (let i = startIdx; i < lines.length; i++) {
     const ln = lines[i];
 
-    // Specifiers section
-    const specHead = /^(?:specify\s+(?:whether|if|current severity)|specifiers?)\s*:?\s*(.*)$/i.exec(ln);
+    // Stop collecting specifiers if a coding/recording note section starts
+    if (/^(?:coding\s+note|recording\s+procedures|diagnostic\s+features)\b/i.test(ln)) {
+      inSpecifiers = false;
+      break;
+    }
+
+    // Specifiers heading
+    const specHead = /^(?:specify\s+(?:whether|if|current\s+severity)|specifiers?)\s*:?\s*(.*)$/i.exec(ln);
     if (specHead) {
       inSpecifiers = true;
       const tail = specHead[1].trim();
       if (tail) {
-        tail.split(/[;,]/).map(s => s.replace(/^with\s+/i, '').trim()).filter(Boolean).forEach(s => {
-          if (s.length <= 45 && !data.specifiers.includes(s)) data.specifiers.push(s);
+        tail.split(/[;,]/).map(s => s.replace(/^with\s+/i, '').replace(/[:.].*$/, '').trim()).filter(Boolean).forEach(s => {
+          if (s.length >= 3 && s.length <= 48 && !data.specifiers.includes(s)) data.specifiers.push(s);
         });
       }
       continue;
     }
 
-    if (inSpecifiers) {
-      const spItem = ln.replace(/^[-•*]\s+/, '').replace(/^(?:with\s+)/i, '').replace(/[:.].*$/, '').trim();
-      if (spItem && spItem.length >= 3 && spItem.length <= 45 && !/^note\b/i.test(spItem)) {
-        if (!data.specifiers.includes(spItem)) data.specifiers.push(spItem);
-      }
-      continue;
-    }
-
-    // New Criterion: "A. ..." or "Criterion A: ..."
-    const critRe = /^(?:criterion\s+)?([A-I])[.:]\s+(.*)$/i.exec(ln);
+    // Top-level Criterion: strictly uppercase A–I (or explicit "Criterion A")
+    const critRe = isTopCriterion(ln);
     if (critRe) {
-      cur = { label: critRe[1].toUpperCase(), text: critRe[2].trim(), symptoms: [] };
+      inSpecifiers = false;
+      const letter = (critRe[1] || critRe[2]).toUpperCase();
+      const desc = (critRe[3] || '').trim();
+      cur = { label: letter, text: desc, symptoms: [] };
       data.criteria.push(cur);
       symCounter = 0;
       continue;
     }
 
-    // Numbered symptom inside a criterion: "1. ..." or "(1) ..." or "• ..."
-    const numSym = /^(?:\(?(\d{1,2})[.)]|[-•*])\s+(.*)$/.exec(ln);
-    if (numSym && cur) {
+    if (inSpecifiers) {
+      if (/^note\s*:/i.test(ln)) continue;
+      // Extract specifier label before colon or period (e.g. "With anxious distress: ..." -> "Anxious distress")
+      const spItem = ln
+        .replace(/^[-•▪◦*]\s+/, '')
+        .replace(/^(?:with\s+)/i, '')
+        .replace(/\s*\([^)]*\)/g, '')
+        .replace(/[:.].*$/, '')
+        .trim();
+      if (spItem && spItem.length >= 3 && spItem.length <= 48 && !/^(?:specify|for\s+example|the\s+)/i.test(spItem)) {
+        if (!data.specifiers.includes(spItem)) data.specifiers.push(spItem);
+      }
+      continue;
+    }
+
+    // Numbered, lowercase-lettered, or bulleted sub-symptom: "1. ...", "(1) ...", "a. ...", "• ...", "- ..."
+    const numSym = /^(?:\(?(\d{1,2})[.)]|[a-h][.)]|[-•▪◦*])\s+(.*)$/.exec(ln);
+    if (numSym) {
+      if (!cur) {
+        cur = { label: 'A', text: 'Diagnostic symptoms', symptoms: [] };
+        data.criteria.push(cur);
+      }
       symCounter++;
       const idxNum = numSym[1] ? parseInt(numSym[1], 10) : symCounter;
       const sText = numSym[2].trim();
@@ -1521,9 +1589,11 @@ function parseRawDsmText(rawText) {
       continue;
     }
 
-    // Wrapped continuation line -> append to last symptom or current criterion text
+    // Wrapped continuation line
     if (cur) {
-      if (cur.symptoms.length > 0 && !/^note\s*:/i.test(ln)) {
+      if (/^note\s*:/i.test(ln)) {
+        cur.text = cur.text ? `${cur.text} (${ln})` : ln;
+      } else if (cur.symptoms.length > 0) {
         const last = cur.symptoms[cur.symptoms.length - 1];
         last.text = `${last.text} ${ln}`;
       } else {
@@ -1533,7 +1603,7 @@ function parseRawDsmText(rawText) {
   }
 
   if (data.criteria.length === 0) {
-    data.criteria.push({ label: 'A', text: cleaned.slice(0, 400), symptoms: [] });
+    data.criteria.push({ label: 'A', text: text.slice(0, 500), symptoms: [] });
   }
 
   return data;
@@ -4231,6 +4301,7 @@ class AstrolabePlugin extends Plugin {
         ta.className = 'aster-textarea';
         ta.rows = 6;
         ta.placeholder = 'Major Depressive Disorder F32.x\nA. Five (or more) of the following symptoms...\n1. Depressed mood...\n2. Markedly diminished interest...\nB. The symptoms cause clinically significant distress...';
+        ta.addEventListener('keydown', (e) => e.stopPropagation());
         sec.appendChild(ta);
 
         const previewHint = document.createElement('div');
@@ -4238,24 +4309,27 @@ class AstrolabePlugin extends Plugin {
         previewHint.textContent = 'Auto-detects title, ICD-10 code, duration, threshold, Criteria A–I, checkable symptoms, core ★ symptoms, and Specifiers.';
         sec.appendChild(previewHint);
 
-        ta.addEventListener('input', () => {
+        const updatePreview = () => {
           if (!ta.value.trim()) {
             previewHint.textContent = 'Auto-detects title, ICD-10 code, duration, threshold, Criteria A–I, checkable symptoms, core ★ symptoms, and Specifiers.';
             return;
           }
           const parsed = parseRawDsmText(ta.value);
-          const symCount = parsed.criteria.reduce((n, c) => n + (c.symptoms ? c.symptoms.length : 0), 0);
+          const critSummary = parsed.criteria
+            .map(c => c.symptoms && c.symptoms.length ? `${c.label}(${c.symptoms.length})` : c.label)
+            .join(', ');
           const parts = [
             `"${parsed.title}"`,
             parsed.code || null,
             parsed.duration || null,
             parsed.threshold ? `≥${parsed.threshold}` : null,
-            `${parsed.criteria.length} criteria`,
-            symCount ? `${symCount} symptoms` : null,
+            `Criteria: ${critSummary}`,
             parsed.specifiers.length ? `${parsed.specifiers.length} specifiers` : null
           ].filter(Boolean);
           previewHint.textContent = 'Detected: ' + parts.join(' · ');
-        });
+        };
+        ta.addEventListener('input', updatePreview);
+        ta.addEventListener('paste', () => window.setTimeout(updatePreview, 10));
 
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -4263,7 +4337,11 @@ class AstrolabePlugin extends Plugin {
         btn.style.width = '100%';
         btn.style.marginTop = '8px';
         btn.textContent = '✦ Auto-Parse & Insert DSM Card';
-        btn.addEventListener('click', () => {
+        btn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+        btn.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
           if (!ta.value.trim()) {
             new Notice('Paste DSM-5-TR criteria text first.');
             return;

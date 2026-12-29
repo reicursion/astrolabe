@@ -2562,6 +2562,27 @@ body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-ty
   gap: 6px;
 }
 
+.aster-sm-steer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.aster-sm-steer-input {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  background: var(--aster-pale, var(--background-secondary));
+  color: var(--aster-ink, var(--text-normal));
+  font-size: 12px;
+}
+
+.aster-sm-steer-input:focus {
+  border-color: var(--aster-love, var(--interactive-accent));
+  outline: none;
+}
+
 .aster-sm-prog-row {
   display: flex;
   align-items: center;

@@ -6923,7 +6923,7 @@ class AstrolabePlugin extends Plugin {
       .sort((a, b) => a.localeCompare(b));
   }
 
-  async formatMarkdownWithAI(text, onProgress) {
+  async formatMarkdownWithAI(text, onProgress, customInstruction) {
     const emit = (pct, msg) => {
       if (typeof onProgress === 'function') {
         try { onProgress(pct, msg); } catch (_) {}
@@ -6934,8 +6934,10 @@ class AstrolabePlugin extends Plugin {
     const apiKey = (ai.apiKey || '').trim();
     const model = (ai.model || (provider === 'gemini' ? 'gemini-3.8-flash' : 'gpt-4o-mini')).trim();
     const baseUrl = (ai.baseUrl || 'https://api.openai.com/v1').trim().replace(/\/+$/, '');
+    const steer = String(customInstruction || '').trim();
 
     emit(10, `Preparing ${text.split('\n').length} lines (${text.length.toLocaleString()} chars) for ${provider} · ${model}`);
+    if (steer) emit(15, `Custom instruction: "${steer}"`);
 
     const isLocalOllama = provider === 'openai-compatible' && /^https?:\/\/(localhost|127\.0\.0\.1)\b/i.test(baseUrl);
     if (!apiKey && !isLocalOllama) {
@@ -6949,7 +6951,10 @@ class AstrolabePlugin extends Plugin {
       ? `Loaded ${pinnedExcerpts.length} pinned example(s): ${pinnedExcerpts.map(e => e.name).join(', ')}`
       : 'No pinned reference notes set — using learned style rules only.');
 
-    const systemPrompt = buildAiStyleSystemPrompt(this.data.styleLearner, pinnedExcerpts);
+    let systemPrompt = buildAiStyleSystemPrompt(this.data.styleLearner, pinnedExcerpts);
+    if (steer) {
+      systemPrompt += `\n\nUSER CUSTOM INSTRUCTION (follow this carefully while preserving all facts):\n- ${steer}`;
+    }
     const t0 = Date.now();
     let output = '';
 
@@ -9301,6 +9306,7 @@ class AstrolabeFormatModal extends Modal {
     this.aiTimer = null;
     this.showTerminal = false;
     this.aiLogs = [];
+    this.customInstruction = '';
   }
 
   onOpen() {
@@ -9489,14 +9495,8 @@ class AstrolabeFormatModal extends Modal {
         this.render();
       });
 
-      const runBtn = rightControls.createEl('button', {
-        type: 'button',
-        cls: 'aster-sm-btn is-primary',
-        text: this.aiLoading ? `Polishing… ${Math.round(this.aiProgress)}%` : (this.aiOutput ? '✦ Re-run AI Polish' : '✦ Run AI Polish')
-      });
-      this.runBtnEl = runBtn;
-      runBtn.disabled = this.aiLoading;
-      runBtn.addEventListener('click', async () => {
+      const runAiPolish = async () => {
+        if (this.aiLoading) return;
         this.aiLoading = true;
         this.aiError = null;
         this.aiProgress = 6;
@@ -9515,11 +9515,15 @@ class AstrolabeFormatModal extends Modal {
         }, 350);
 
         try {
-          this.aiOutput = await this.plugin.formatMarkdownWithAI(this.sourceText, (pct, msg) => {
-            if (pct > this.aiProgress) this.aiProgress = pct;
-            if (msg) this.pushLog(msg);
-            this.updateProgressDom();
-          });
+          this.aiOutput = await this.plugin.formatMarkdownWithAI(
+            this.sourceText,
+            (pct, msg) => {
+              if (pct > this.aiProgress) this.aiProgress = pct;
+              if (msg) this.pushLog(msg);
+              this.updateProgressDom();
+            },
+            this.customInstruction
+          );
           this.aiProgress = 100;
         } catch (err) {
           this.aiError = err && err.message ? err.message : String(err);
@@ -9529,7 +9533,67 @@ class AstrolabeFormatModal extends Modal {
           this.aiLoading = false;
           this.render();
         }
+      };
+
+      const runBtn = rightControls.createEl('button', {
+        type: 'button',
+        cls: 'aster-sm-btn is-primary',
+        text: this.aiLoading ? `Polishing… ${Math.round(this.aiProgress)}%` : (this.aiOutput ? '✦ Re-run AI Polish' : '✦ Run AI Polish')
       });
+      this.runBtnEl = runBtn;
+      runBtn.disabled = this.aiLoading;
+      runBtn.addEventListener('click', runAiPolish);
+
+      // Custom Instruction / Refine Box + Quick Steer Chips
+      const steerWrap = contentEl.createDiv({ cls: 'aster-sm-steer' });
+      const steerInput = steerWrap.createEl('input', {
+        type: 'text',
+        cls: 'aster-sm-steer-input',
+        attr: {
+          placeholder: 'Optional refine instruction (e.g. "keep all details", "make comparisons a table", "put examples in [!example]") — press Enter to run'
+        }
+      });
+      steerInput.value = this.customInstruction || '';
+      steerInput.disabled = this.aiLoading;
+      steerInput.addEventListener('input', () => {
+        this.customInstruction = steerInput.value;
+      });
+      steerInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !this.aiLoading) {
+          e.preventDefault();
+          runAiPolish();
+        }
+      });
+
+      const chipRow = steerWrap.createDiv({ cls: 'aster-sm-rules' });
+      const quickSteers = [
+        'Keep all details (do not shorten)',
+        'Make it more concise',
+        'Put examples in [!example] boxes',
+        'Use a comparison table where helpful',
+        'Keep my existing headings'
+      ];
+      for (const qs of quickSteers) {
+        const active = (this.customInstruction || '').toLowerCase().includes(qs.toLowerCase());
+        const chip = chipRow.createEl('button', {
+          type: 'button',
+          cls: 'aster-sm-rule-pill' + (active ? ' is-on' : ''),
+          text: qs
+        });
+        chip.disabled = this.aiLoading;
+        chip.addEventListener('click', () => {
+          const cur = (this.customInstruction || '').trim();
+          if (cur.toLowerCase().includes(qs.toLowerCase())) {
+            this.customInstruction = cur
+              .replace(new RegExp(`(?:;\\s*)?${qs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s*;)?`, 'i'), '')
+              .replace(/^;\s*|;\s*$/g, '')
+              .trim();
+          } else {
+            this.customInstruction = cur ? `${cur}; ${qs}` : qs;
+          }
+          this.render();
+        });
+      }
 
       // Progress bar (visible while loading or right after completing)
       this.progFillEl = null;

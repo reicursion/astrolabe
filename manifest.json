@@ -1,0 +1,10 @@
+{
+  "id": "astrolabe",
+  "name": "Astrolabe",
+  "version": "1.0.0",
+  "minAppVersion": "1.4.0",
+  "description": "Interactive case cards, resizable tables, slash commands, and a floating visual adjuster for Obsidian callouts and multi-column layouts.",
+  "author": "reicursion",
+  "authorUrl": "https://github.com/reicursion",
+  "isDesktopOnly": false
+}

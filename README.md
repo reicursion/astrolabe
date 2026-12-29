@@ -1,0 +1,71 @@
+# Astrolabe
+
+Interactive case cards, drag-resizable tables, slash commands, and a floating visual adjuster for structured study and academic notes in [Obsidian](https://obsidian.md).
+
+Designed to harmonize seamlessly with the [Aster](https://github.com/aster-theme/obsidian) theme while falling back cleanly to native Obsidian theme variables anywhere else.
+
+## Features
+
+- **Interactive Case & Table Widgets** (`astrolabe-case` / `astrolabe-table`, with full compatibility for `aster-case` / `aster-table`)
+  - Click directly into titles, case summaries, and cells to edit inline (`Tab` / `Shift+Tab` between cells).
+  - Drag column borders freely to resize column percentages with a live split indicator.
+  - Hover controls for `+ Add row`, `+ Add column`, and per-row / per-column delete (`×`).
+  - Collapsible `✦ Adjust` panel directly underneath each widget for header highlight modes, alternating row shading, and quick column split presets.
+- **Floating Visual Toolbar**
+  - Auto-docks snugly below [Editing Toolbar](https://github.com/PKM-er/obsidian-editing-toolbar) when present (or top-center of the active note).
+  - Toggleable from the left ribbon `✦` icon or command palette (`Toggle Astrolabe floating toolbar`).
+- **Direct Slash Commands (`/`)**
+  - Quick commands for 32 callout types, plus interactive Case cards, interactive Tables, and `[!multi-column]` side-by-side layouts.
+- **Live Block Adjusters & 1-Click Upgrades**
+  - Hover `✦` pills on standard callouts, legacy `[!case]` / `[!table]` blocks (with 1-click upgrade to interactive widgets), `[!multi-column]` layouts, and plain Markdown tables.
+
+## Installation
+
+### Via BRAT
+1. Install the [BRAT](https://github.com/TfTHacker/obsidian42-brat) community plugin.
+2. Open **Settings → BRAT → Add Beta Plugin** and enter `reicursion/astrolabe`.
+3. Enable **Astrolabe** in **Settings → Community Plugins**.
+
+### Manual
+1. Download `main.js`, `manifest.json`, and `styles.css` from the latest release (or repository root).
+2. Place them in `<vault>/.obsidian/plugins/astrolabe/`.
+3. Reload Obsidian and enable **Astrolabe** under **Settings → Community Plugins**.
+
+## Usage
+
+### Interactive Case Card
+
+````markdown
+```astrolabe-case
+title: Clinical Case
+widths: 50, 50
+---
+Click here to write the case scenario or summary.
+---
+| Key Points | Analysis / Notes |
+| --- | --- |
+|   |   |
+```
+````
+
+### Interactive Table
+
+````markdown
+```astrolabe-table
+title: Comparison Table
+header: top
+stripe: true
+widths: 50, 50
+---
+| Column 1 | Column 2 |
+| --- | --- |
+|   |   |
+|   |   |
+```
+````
+
+> **Note:** Existing `aster-case` and `aster-table` fenced blocks remain fully supported.
+
+## License
+
+[MIT](LICENSE)

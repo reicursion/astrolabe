@@ -1,0 +1,758 @@
+/* ==========================================================================
+   Astrolabe — Interactive Case & Table Widgets + Floating Visual Toolbar
+   ========================================================================== */
+
+/* Floating Astrolabe toolbar pill (auto-docked directly below Editing Toolbar) */
+.aster-studio-bar {
+  position: fixed;
+  top: 88px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  background-color: var(--aster-bg, var(--background-primary));
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  border-radius: 999px;
+  box-shadow: 0 6px 20px rgba(31, 24, 32, 0.11), 0 1px 3px rgba(31, 24, 32, 0.06);
+  font-family: var(--font-interface);
+  font-size: 12px;
+  color: var(--aster-ink, var(--text-normal));
+  max-width: calc(100vw - 24px);
+  overflow-x: auto;
+  scrollbar-width: none;
+  transition: top 120ms ease, left 120ms ease;
+}
+
+.aster-studio-bar::-webkit-scrollbar { display: none; }
+.aster-studio-bar.is-hidden { display: none; }
+
+.aster-studio-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--aster-ink, var(--text-normal));
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: none !important;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aster-studio-btn:hover {
+  background-color: var(--aster-soft, var(--background-modifier-hover));
+  color: var(--aster-tabink, var(--text-accent));
+}
+
+.aster-studio-btn.is-primary {
+  background-color: var(--aster-tab, var(--interactive-accent));
+  color: var(--aster-tabink, var(--text-on-accent));
+  font-weight: 600;
+}
+
+.aster-studio-btn.is-primary:hover {
+  background-color: var(--aster-btn, var(--interactive-accent-hover));
+  color: var(--aster-on, var(--text-on-accent));
+}
+
+.aster-studio-btn.is-icon-only {
+  padding: 5px 7px;
+  color: var(--aster-dim, var(--text-muted));
+}
+
+.aster-studio-sep {
+  width: 1px;
+  height: 16px;
+  background-color: var(--aster-edge, var(--background-modifier-border));
+  margin: 0 2px;
+  flex: none;
+}
+
+/* ==========================================================================
+   Native Interactive Case & Table Widgets (astrolabe-* & aster-* fences)
+   ========================================================================== */
+
+/* Remove Obsidian's default code-block chrome around our widgets */
+.block-language-astrolabe-case,
+.block-language-astrolabe-table,
+.block-language-aster-case,
+.block-language-aster-table {
+  position: relative;
+  margin: 6px 0;
+  padding: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+}
+
+.cm-preview-code-block:has(.block-language-astrolabe-case),
+.cm-preview-code-block:has(.block-language-astrolabe-table),
+.cm-preview-code-block:has(.block-language-aster-case),
+.cm-preview-code-block:has(.block-language-aster-table) {
+  overflow: visible !important;
+}
+
+.aster-widget {
+  position: relative;
+  font-family: var(--font-text);
+  color: var(--aster-ink, var(--text-normal));
+  padding-right: 24px; /* Room for hover + Add Column strip */
+}
+
+/* Pink uppercase header row (matches Aster [!case] & [!table] design) */
+.aster-widget-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 7px;
+}
+
+.aster-widget-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.aster-widget-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--aster-love, var(--text-accent));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aster-widget-icon svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.aster-widget-title {
+  font-family: var(--font-interface);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--aster-love, var(--text-accent));
+  border-radius: 5px;
+  padding: 2px 5px;
+  margin: -2px -5px;
+  cursor: text;
+  outline: none;
+  min-width: 40px;
+}
+
+.aster-widget-title:hover {
+  background-color: var(--aster-tint, var(--background-modifier-hover));
+}
+
+.aster-widget-title:focus {
+  background-color: var(--aster-bg, var(--background-primary));
+  box-shadow: 0 0 0 1.5px var(--aster-hot, var(--interactive-accent));
+}
+
+/* Case Card Shell */
+.aster-case-card {
+  background-color: var(--aster-pale, var(--background-secondary));
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  border-radius: 13px;
+  overflow: hidden;
+  position: relative;
+}
+
+.aster-case-body {
+  padding: 14px 18px;
+  font-size: 0.96em;
+  line-height: 1.62;
+  color: var(--aster-ink, var(--text-normal));
+  cursor: text;
+  outline: none;
+  min-height: 2.2em;
+  white-space: pre-wrap;
+}
+
+.aster-case-body:empty::before {
+  content: "Click to write case summary…";
+  color: var(--aster-faint, var(--text-faint));
+  font-style: italic;
+}
+
+.aster-case-body:hover {
+  background-color: color-mix(in srgb, var(--aster-bg, #ffffff) 40%, var(--aster-pale, #fcf7f6));
+}
+
+.aster-case-body:focus {
+  background-color: var(--aster-bg, var(--background-primary));
+  box-shadow: inset 0 0 0 1.5px var(--aster-hot, var(--interactive-accent));
+}
+
+/* Interactive Table Grid (shared by aster-case bottom boxes and aster-table) */
+.aster-grid-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.aster-table-shell {
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  border-radius: var(--table-border-radius, 10px);
+  overflow: hidden;
+  background-color: var(--aster-bg, var(--background-primary));
+}
+
+.aster-grid {
+  width: 100% !important;
+  table-layout: fixed !important;
+  border-collapse: collapse !important;
+  border-spacing: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+}
+
+.aster-case-card .aster-grid {
+  border-top: 1px solid var(--aster-edge, var(--background-modifier-border)) !important;
+}
+
+.aster-grid th,
+.aster-grid td {
+  position: relative;
+  vertical-align: top;
+  border: 0 !important;
+  border-bottom: 1px solid var(--aster-edge, var(--background-modifier-border)) !important;
+  border-right: 1px solid var(--aster-edge, var(--background-modifier-border)) !important;
+  padding: 0 !important;
+  background-color: var(--aster-bg, var(--background-primary));
+  color: var(--aster-ink, var(--text-normal));
+  transition: background-color 100ms ease;
+}
+
+.aster-grid th:last-child,
+.aster-grid td:last-child {
+  border-right: 0 !important;
+}
+
+.aster-grid tbody tr:last-child td {
+  border-bottom: 0 !important;
+}
+
+/* Case header & cells */
+.aster-case-card .aster-grid th {
+  background-color: var(--aster-tint, var(--table-header-background));
+  color: var(--aster-tabink, var(--table-header-color));
+  font-family: var(--font-interface);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: left;
+}
+
+.aster-case-card .aster-grid td {
+  background-color: var(--aster-bg, var(--background-primary));
+  font-size: 0.93em;
+}
+
+/* Standalone aster-table header modes */
+.aster-table-shell.hdr-top .aster-grid th,
+.aster-table-shell.hdr-both .aster-grid th {
+  background-color: var(--table-header-background, var(--aster-pick));
+  color: var(--table-header-color, var(--aster-tabink));
+  font-weight: 600;
+  text-align: center;
+}
+
+.aster-table-shell.hdr-both .aster-grid tbody td:first-child,
+.aster-table-shell.hdr-left-col .aster-grid th:first-child,
+.aster-table-shell.hdr-left-col .aster-grid tbody td:first-child,
+.aster-table-shell.hdr-left-only .aster-grid tbody td:first-child {
+  background-color: var(--table-header-background, var(--aster-pick));
+  color: var(--table-header-color, var(--aster-tabink));
+  font-weight: 600;
+  text-align: center;
+}
+
+.aster-table-shell.hdr-left-col .aster-grid th:not(:first-child),
+.aster-table-shell.hdr-plain .aster-grid th {
+  background-color: var(--aster-bg, var(--background-primary));
+  color: var(--aster-ink, var(--text-normal));
+  font-weight: 600;
+  text-align: left;
+}
+
+.aster-table-shell.hdr-left-only .aster-grid thead {
+  display: none;
+}
+
+/* Full-row alternating stripes on aster-table */
+.aster-table-shell.is-striped .aster-grid tbody tr:nth-child(even) td {
+  background-color: var(--table-row-odd-background, var(--aster-soft));
+}
+
+.aster-table-shell.is-striped.hdr-both .aster-grid tbody tr:nth-child(even) td:first-child,
+.aster-table-shell.is-striped.hdr-left-col .aster-grid tbody tr:nth-child(even) td:first-child,
+.aster-table-shell.is-striped.hdr-left-only .aster-grid tbody tr:nth-child(even) td:first-child {
+  background-color: var(--table-header-background, var(--aster-pick));
+}
+
+/* Editable Cell Content */
+.aster-cell-inner {
+  display: block;
+  width: 100%;
+  min-height: 1.6em;
+  padding: 9px 13px;
+  box-sizing: border-box;
+  outline: none;
+  cursor: text;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.5;
+}
+
+.aster-case-card .aster-grid th .aster-cell-inner {
+  padding: 7px 14px;
+}
+
+.aster-case-card .aster-grid td .aster-cell-inner {
+  padding: 11px 14px;
+}
+
+.aster-cell-inner:empty::before {
+  content: " ";
+}
+
+.aster-grid :is(th, td):hover .aster-cell-inner {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--aster-hot, #cc7b91) 38%, transparent);
+}
+
+.aster-cell-inner:focus {
+  background-color: var(--aster-bg, var(--background-primary)) !important;
+  color: var(--aster-ink, var(--text-normal)) !important;
+  box-shadow: inset 0 0 0 2px var(--aster-hot, #cc7b91) !important;
+}
+
+/* Drag-to-Resize Column Handle */
+.aster-col-resizer {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+}
+
+.aster-col-resizer::after {
+  content: "";
+  width: 2.5px;
+  height: 62%;
+  border-radius: 999px;
+  background-color: transparent;
+  transition: background-color 110ms ease, height 110ms ease;
+}
+
+.aster-col-resizer:hover::after,
+.aster-col-resizer.is-dragging::after {
+  background-color: var(--aster-hot, #cc7b91);
+  height: 92%;
+}
+
+.aster-resize-badge {
+  position: fixed;
+  z-index: 90;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background-color: var(--aster-btn, #e6b3c0);
+  color: var(--aster-on, #1f1d1a);
+  font-family: var(--font-monospace);
+  font-size: 11.5px;
+  font-weight: 700;
+  box-shadow: 0 4px 14px rgba(31, 24, 32, 0.22);
+  pointer-events: none;
+}
+
+/* Hover + Add Row (bottom) & + Add Col (right) strips */
+.aster-edge-add-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 22px;
+  margin-top: 5px;
+  border-radius: 8px;
+  border: 1px dashed var(--aster-edge, var(--background-modifier-border));
+  background-color: var(--aster-pale, var(--background-secondary));
+  color: var(--aster-dim, var(--text-muted));
+  font-family: var(--font-interface);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  opacity: 0;
+  box-shadow: none !important;
+  transition: opacity 130ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.aster-edge-add-col {
+  position: absolute;
+  top: 26px;
+  right: 0;
+  bottom: 34px;
+  width: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px dashed var(--aster-edge, var(--background-modifier-border));
+  background-color: var(--aster-pale, var(--background-secondary));
+  color: var(--aster-dim, var(--text-muted));
+  font-family: var(--font-interface);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  opacity: 0;
+  box-shadow: none !important;
+  transition: opacity 130ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.aster-widget:hover .aster-edge-add-row,
+.aster-widget:hover .aster-edge-add-col,
+.aster-widget.is-adjust-open .aster-edge-add-row,
+.aster-widget.is-adjust-open .aster-edge-add-col,
+.aster-edge-add-row:hover,
+.aster-edge-add-col:hover {
+  opacity: 1;
+}
+
+.aster-edge-add-row:hover,
+.aster-edge-add-col:hover {
+  background-color: var(--aster-tab, var(--background-modifier-hover));
+  border-color: var(--aster-ring, var(--interactive-accent));
+  color: var(--aster-tabink, var(--text-accent));
+}
+
+/* Mini delete buttons on hover (top-right of header col, right of last body cell) */
+.aster-del-btn {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background-color: var(--aster-soft, var(--background-modifier-hover));
+  color: var(--aster-dim, var(--text-muted));
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  z-index: 22;
+  box-shadow: none !important;
+  transition: opacity 110ms ease, background-color 110ms ease, color 110ms ease;
+}
+
+.aster-grid th:hover > .aster-del-btn,
+.aster-grid tr:hover > td:last-child > .aster-del-btn,
+.aster-del-btn:hover {
+  opacity: 1;
+}
+
+.aster-del-btn:hover {
+  background-color: var(--aster-red-bg, #fdebec);
+  color: var(--aster-red, #d44c47);
+}
+
+/* Under-Card Adjust Bar (sits right UNDER the case / table for effortless reach!) */
+.aster-under-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.aster-under-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  background-color: var(--aster-bg, var(--background-primary));
+  color: var(--aster-tabink, var(--text-accent));
+  font-family: var(--font-interface);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  opacity: 0;
+  box-shadow: none !important;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.aster-widget:hover .aster-under-btn,
+.aster-widget.is-adjust-open .aster-under-btn,
+.aster-under-btn:hover {
+  opacity: 1;
+}
+
+.aster-under-btn:hover,
+.aster-widget.is-adjust-open .aster-under-btn.is-toggle {
+  background-color: var(--aster-tab, var(--background-modifier-hover));
+}
+
+/* Inline Collapsible Adjust Panel Directly Underneath the Case / Table */
+.aster-under-panel {
+  margin-top: 6px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  background-color: var(--aster-bg, var(--background-primary));
+  box-shadow: 0 6px 20px rgba(31, 24, 32, 0.08);
+  font-family: var(--font-interface);
+}
+
+/* Inline hover "✦ Adjust" button injected onto regular callouts & markdown tables */
+.aster-inline-trigger {
+  position: absolute;
+  top: 7px;
+  right: 34px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  background-color: var(--aster-bg, var(--background-primary));
+  color: var(--aster-tabink, var(--text-accent));
+  font-family: var(--font-interface);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(31, 24, 32, 0.1);
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.cm-embed-block.cm-callout:hover > .aster-inline-trigger,
+.cm-embed-block.cm-table-widget:hover > .aster-inline-trigger,
+.aster-inline-trigger:hover,
+.aster-inline-trigger:focus {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.aster-inline-trigger:hover {
+  background-color: var(--aster-tab, var(--background-modifier-hover));
+}
+
+.cm-embed-block.cm-callout > .aster-inline-trigger { top: 9px; right: 36px; }
+.cm-embed-block.cm-table-widget { position: relative; }
+.cm-embed-block.cm-table-widget > .aster-inline-trigger { top: 6px; right: 32px; }
+
+/* Floating Inspector Popover (for standard callouts & quick-insert builders) */
+.aster-popover {
+  position: fixed;
+  z-index: 60;
+  width: 350px;
+  max-width: calc(100vw - 20px);
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+  background-color: var(--aster-bg, var(--background-primary));
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  border-radius: 14px;
+  padding: 13px 14px;
+  box-shadow: 0 14px 36px rgba(31, 24, 32, 0.2), 0 2px 6px rgba(31, 24, 32, 0.08);
+  font-family: var(--font-interface);
+  color: var(--aster-ink, var(--text-normal));
+}
+
+.aster-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 9px;
+  margin-bottom: 10px;
+  border-bottom: 1px dashed var(--aster-edge, var(--background-modifier-border));
+}
+
+.aster-popover-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--aster-love, var(--text-accent));
+}
+
+.aster-popover-close {
+  border: 0;
+  background: transparent;
+  color: var(--aster-dim, var(--text-muted));
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 1;
+  box-shadow: none !important;
+}
+
+.aster-popover-close:hover {
+  background-color: var(--aster-soft, var(--background-modifier-hover));
+  color: var(--aster-ink, var(--text-normal));
+}
+
+.aster-section { margin-bottom: 10px; }
+.aster-section:last-child { margin-bottom: 0; }
+
+.aster-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--aster-dim, var(--text-muted));
+  margin-bottom: 5px;
+}
+
+.aster-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.aster-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  background-color: var(--aster-pale, var(--background-secondary));
+  color: var(--aster-ink, var(--text-normal));
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1.1;
+  box-shadow: none !important;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.aster-pill:hover {
+  background-color: var(--aster-soft, var(--background-modifier-hover));
+  border-color: var(--aster-ring, var(--interactive-accent));
+}
+
+.aster-pill.is-active {
+  background-color: var(--aster-btn, var(--interactive-accent));
+  border-color: var(--aster-hot, var(--interactive-accent));
+  color: var(--aster-on, var(--text-on-accent));
+  font-weight: 600;
+}
+
+.aster-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+
+.aster-callout-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  max-height: 230px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.aster-callout-grid .aster-pill {
+  justify-content: flex-start;
+  padding: 5px 7px;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aster-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  background-color: var(--aster-pale, var(--background-secondary));
+  color: var(--aster-ink, var(--text-normal));
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.aster-input:focus {
+  outline: none;
+  border-color: var(--aster-hot, var(--interactive-accent));
+}
+
+.aster-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 0;
+  background-color: var(--aster-btn, var(--interactive-accent));
+  color: var(--aster-on, var(--text-on-accent));
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: none !important;
+}
+
+.aster-action-btn:hover { filter: brightness(0.96); }
+
+.aster-empty-hint {
+  font-size: 12px;
+  color: var(--aster-dim, var(--text-muted));
+  line-height: 1.5;
+  padding: 4px 0;
+}
+
+/* Mobile / touch: keep interactive controls visible */
+.is-mobile .aster-inline-trigger,
+.is-mobile .aster-edge-add-row,
+.is-mobile .aster-under-btn {
+  opacity: 0.85;
+  pointer-events: auto;
+}

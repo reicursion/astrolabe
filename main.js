@@ -35,7 +35,8 @@ const CALLOUT_TYPES = [
   { id: 'orbit',     label: 'Orbit',     color: '#8a74b8' },
   { id: 'comet',     label: 'Comet',     color: '#5d87a4' },
   { id: 'study',     label: 'Study',     color: '#458a85' },
-  { id: 'exam',      label: 'Exam',      color: '#cf7020' }
+  { id: 'exam',      label: 'Exam',      color: '#cf7020' },
+  { id: 'formula',   label: 'Formula',   color: '#458a85' }
 ];
 
 const HEADER_MODES = [
@@ -177,6 +178,7 @@ const DEFAULT_SHORTHANDS = [
   { trigger: 'warn:', type: 'warning',   title: 'Warning' },
   { trigger: 'note:', type: 'note',      title: 'Note' },
   { trigger: 'def:',  type: 'abstract',  title: 'Definition' },
+  { trigger: 'eq:',   type: 'formula',   title: 'Formula' },
   { trigger: 'exam:', type: 'exam',      title: 'Exam' },
   { trigger: 'case:', type: 'case',      title: 'Clinical Case' },
   { trigger: 'tbl:',  type: 'table',     title: 'Comparison Table' },
@@ -477,6 +479,7 @@ class AstrolabeWidget {
   }
 
   isReadingView() {
+    if (this.el.closest('.aster-board-html')) return true;
     const editRoot = this.el.closest(
       '.markdown-source-view, .cm-editor, .cm-content, .cm-contentContainer, .cm-scroller, .cm-preview-code-block, .cm-embed-block'
     );
@@ -1636,6 +1639,7 @@ class AstrolabeDsmWidget {
   }
 
   isReadingView() {
+    if (this.el.closest('.aster-board-html')) return true;
     const editRoot = this.el.closest(
       '.markdown-source-view, .cm-editor, .cm-content, .cm-contentContainer, .cm-scroller, .cm-preview-code-block, .cm-embed-block'
     );
@@ -2348,11 +2352,21 @@ function deleteFencedBlock(plugin, ctx, el, oldBody, openRe, label) {
 
 const FLOW_SHAPES = {
   terminal: 'Start / End',
-  process: 'Process',
+  process: 'Step',
   decision: 'Decision',
-  data: 'Input / Output',
+  data: 'I/O',
   note: 'Note'
 };
+
+const FLOW_COLORS = [
+  { id: 'auto',   label: 'Default', hex: 'var(--aster-edge, var(--background-modifier-border))' },
+  { id: 'rose',   label: 'Rose',    hex: '#b56178' },
+  { id: 'cobalt', label: 'Cobalt',  hex: '#5d87a4' },
+  { id: 'sage',   label: 'Sage',    hex: '#448361' },
+  { id: 'amber',  label: 'Amber',   hex: '#c79244' },
+  { id: 'plum',   label: 'Plum',    hex: '#8a74b8' }
+];
+const FLOW_COLOR_SET = new Set(FLOW_COLORS.map(c => c.id));
 
 const FLOW_SVG = '<svg viewBox="0 0 24 24"><path d="M4 4h6v5H4zM14 15h6v5h-6zM7 9v3a2 2 0 0 0 2 2h6"/></svg>';
 
@@ -2380,32 +2394,37 @@ function defaultFlowData() {
   return {
     title: 'Flowchart',
     dir: 'TB',
+    route: 'curved',
+    spacing: 'compact',
     nodes: [
-      { id: 'n1', shape: 'terminal', label: 'Start', x: null, y: null },
-      { id: 'n2', shape: 'process', label: 'Step', x: null, y: null },
-      { id: 'n3', shape: 'decision', label: 'Decision?', x: null, y: null },
-      { id: 'n4', shape: 'terminal', label: 'End', x: null, y: null }
+      { id: 'n1', shape: 'terminal', label: 'Start', x: null, y: null, color: 'auto' },
+      { id: 'n2', shape: 'process', label: 'Step', x: null, y: null, color: 'auto' },
+      { id: 'n3', shape: 'decision', label: 'Decision?', x: null, y: null, color: 'auto' },
+      { id: 'n4', shape: 'terminal', label: 'End', x: null, y: null, color: 'auto' }
     ],
     edges: [
-      { from: 'n1', to: 'n2', label: '' },
-      { from: 'n2', to: 'n3', label: '' },
-      { from: 'n3', to: 'n4', label: 'yes' }
+      { from: 'n1', to: 'n2', label: '', dashed: false, both: false },
+      { from: 'n2', to: 'n3', label: '', dashed: false, both: false },
+      { from: 'n3', to: 'n4', label: 'yes', dashed: false, both: false }
     ]
   };
 }
 
 function parseFlowBlock(source) {
-  const data = { title: 'Flowchart', dir: 'TB', nodes: [], edges: [] };
+  const data = { title: 'Flowchart', dir: 'TB', route: 'curved', spacing: 'compact', nodes: [], edges: [] };
   const lines = String(source || '').replace(/\r\n/g, '\n').split('\n');
   let i = 0;
   for (; i < lines.length; i++) {
     const ln = lines[i].trim();
     if (ln === '---') { i++; break; }
     if (!ln) continue;
-    const kv = /^(title|dir)\s*:\s*(.*)$/i.exec(ln);
+    const kv = /^(title|dir|route|spacing)\s*:\s*(.*)$/i.exec(ln);
     if (kv) {
-      if (kv[1].toLowerCase() === 'title') data.title = kv[2].trim() || 'Flowchart';
-      else data.dir = /^lr$/i.test(kv[2].trim()) ? 'LR' : 'TB';
+      const k = kv[1].toLowerCase(), v = kv[2].trim();
+      if (k === 'title') data.title = v || 'Flowchart';
+      else if (k === 'dir') data.dir = /^lr$/i.test(v) ? 'LR' : 'TB';
+      else if (k === 'route') data.route = /^elbow$/i.test(v) ? 'elbow' : 'curved';
+      else if (k === 'spacing') data.spacing = /^normal$/i.test(v) ? 'normal' : 'compact';
       continue;
     }
     break;
@@ -2415,38 +2434,72 @@ function parseFlowBlock(source) {
     if (!ln) continue;
     const em = /^([A-Za-z0-9_]+)\s*->\s*([A-Za-z0-9_]+)\s*(?:\|(.*))?$/.exec(ln);
     if (em) {
-      data.edges.push({ from: em[1], to: em[2], label: flowUnesc((em[3] || '').trim()) });
+      const rest = em[3] != null ? splitPipes(em[3]) : [];
+      const label = flowUnesc((rest[0] || '').trim());
+      const styleToks = (rest[1] || '').toLowerCase().split(/[,\s]+/).filter(Boolean);
+      data.edges.push({
+        from: em[1],
+        to: em[2],
+        label,
+        dashed: styleToks.includes('dashed'),
+        both: styleToks.includes('both')
+      });
       continue;
     }
     const p = splitPipes(ln);
     if (p.length >= 3 && /^[A-Za-z0-9_]+$/.test(p[0])) {
-      const node = { id: p[0], shape: FLOW_SHAPES[p[1]] ? p[1] : 'process', label: flowUnesc(p[2]), x: null, y: null };
+      const node = {
+        id: p[0],
+        shape: FLOW_SHAPES[p[1]] ? p[1] : 'process',
+        label: flowUnesc(p[2]),
+        x: null,
+        y: null,
+        color: 'auto'
+      };
       if (p[3]) {
         const m = /^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/.exec(p[3]);
         if (m) { node.x = Number(m[1]); node.y = Number(m[2]); }
+        else if (FLOW_COLOR_SET.has(p[3].toLowerCase())) node.color = p[3].toLowerCase();
+      }
+      if (p[4] && FLOW_COLOR_SET.has(p[4].toLowerCase())) {
+        node.color = p[4].toLowerCase();
       }
       data.nodes.push(node);
     }
   }
   const ids = new Set(data.nodes.map(n => n.id));
   data.edges = data.edges.filter(e => ids.has(e.from) && ids.has(e.to));
-  if (data.nodes.length === 0) return Object.assign(defaultFlowData(), { title: data.title, dir: data.dir });
+  if (data.nodes.length === 0) {
+    return Object.assign(defaultFlowData(), { title: data.title, dir: data.dir, route: data.route, spacing: data.spacing });
+  }
   return data;
 }
 
 function serializeFlowBlock(d) {
-  const L = [`title: ${d.title || 'Flowchart'}`, `dir: ${d.dir === 'LR' ? 'LR' : 'TB'}`, '---'];
+  const L = [`title: ${d.title || 'Flowchart'}`, `dir: ${d.dir === 'LR' ? 'LR' : 'TB'}`];
+  if (d.route === 'elbow') L.push('route: elbow');
+  if (d.spacing === 'normal') L.push('spacing: normal');
+  L.push('---');
   for (const n of d.nodes) {
-    const pos = n.x != null && n.y != null ? ` | ${Math.round(n.x)},${Math.round(n.y)}` : '';
-    L.push(`${n.id} | ${n.shape} | ${flowEsc(n.label)}${pos}`);
+    const hasPos = n.x != null && n.y != null;
+    const hasColor = n.color && n.color !== 'auto';
+    let tail = '';
+    if (hasPos) tail += ` | ${Math.round(n.x)},${Math.round(n.y)}`;
+    else if (hasColor) tail += ' | ';
+    if (hasColor) tail += ` | ${n.color}`;
+    L.push(`${n.id} | ${n.shape} | ${flowEsc(n.label)}${tail}`);
   }
   for (const e of d.edges) {
-    L.push(`${e.from} -> ${e.to}${e.label ? ` | ${flowEsc(e.label)}` : ''}`);
+    const style = [e.dashed ? 'dashed' : '', e.both ? 'both' : ''].filter(Boolean).join(',');
+    let tail = '';
+    if (style) tail = ` | ${flowEsc(e.label)} | ${style}`;
+    else if (e.label) tail = ` | ${flowEsc(e.label)}`;
+    L.push(`${e.from} -> ${e.to}${tail}`);
   }
   return L.join('\n');
 }
 
-// Layered layout. sizes: Map(id -> {w,h}). Returns Map(id -> {x,y}) (top-left).
+// Layered layout with compact default spacing (shorter arrows!).
 function flowAutoLayout(data, sizes) {
   const ids = data.nodes.map(n => n.id);
   const adj = new Map(ids.map(i => [i, []]));
@@ -2493,17 +2546,19 @@ function flowAutoLayout(data, sizes) {
   }
 
   const TB = data.dir !== 'LR';
-  const mainGap = 64;
-  const crossGap = 44;
-  const size = (id) => sizes.get(id) || { w: 120, h: 44 };
+  const compact = data.spacing !== 'normal';
+  const mainGap = compact ? 30 : 56;
+  const crossGap = compact ? 22 : 40;
+  const pad = compact ? 18 : 28;
+  const size = (id) => sizes.get(id) || { w: 96, h: 36 };
   const crossOf = (id) => (TB ? size(id).w : size(id).h);
   const mainOf = (id) => (TB ? size(id).h : size(id).w);
   const extents = rows.map(r => r.reduce((s, id) => s + crossOf(id), 0) + Math.max(0, r.length - 1) * crossGap);
   const maxExt = Math.max(0, ...extents);
   const out = new Map();
-  let main = 30;
+  let main = pad;
   rows.forEach((r, li) => {
-    let cross = 30 + (maxExt - extents[li]) / 2;
+    let cross = pad + (maxExt - extents[li]) / 2;
     const rowMain = Math.max(0, ...r.map(mainOf));
     r.forEach(id => {
       out.set(id, TB ? { x: Math.round(cross), y: Math.round(main) } : { x: Math.round(main), y: Math.round(cross) });
@@ -2528,7 +2583,10 @@ function flowToMermaid(d) {
     lines.push(`  ${n.id}${body}`);
   }
   for (const e of d.edges) {
-    lines.push(e.label ? `  ${e.from} -->|${String(e.label).replace(/\|/g, '/')}| ${e.to}` : `  ${e.from} --> ${e.to}`);
+    const arrow = e.dashed
+      ? (e.both ? '<-.->' : '-.->')
+      : (e.both ? '<-->' : '-->');
+    lines.push(e.label ? `  ${e.from} ${arrow}|${String(e.label).replace(/\|/g, '/')}| ${e.to}` : `  ${e.from} ${arrow} ${e.to}`);
   }
   return lines.join('\n');
 }
@@ -2551,19 +2609,57 @@ class AstrolabeFlowWidget {
     const sec = ctx.getSectionInfo(el);
     this.stateKey = sec ? `flow:${ctx.sourcePath}:${sec.lineStart}` : null;
     const st = this.stateKey ? plugin.flowState.get(this.stateKey) : null;
-    this.sel = st ? st.sel : null;
+    this.selNodes = st && st.selNodes ? new Set(st.selNodes) : new Set();
+    this.selEdge = st && typeof st.selEdge === 'number' ? st.selEdge : null;
+    this.snap = st && typeof st.snap === 'boolean' ? st.snap : true;
+    this.undoStack = (st && st.undo) ? st.undo : [];
+    this.redoStack = (st && st.redo) ? st.redo : [];
     this.pendingEdit = st ? st.pendingEdit : null;
     if (st) st.pendingEdit = null;
   }
 
   isReadingView() {
+    if (this.el.closest('.aster-board-html')) return true;
     const editRoot = this.el.closest('.markdown-source-view, .cm-editor, .cm-content, .cm-contentContainer, .cm-scroller, .cm-preview-code-block, .cm-embed-block');
     if (editRoot) return false;
     return !!this.el.closest('.markdown-reading-view, .markdown-preview-view');
   }
 
   persistState() {
-    if (this.stateKey) this.plugin.flowState.set(this.stateKey, { sel: this.sel, pendingEdit: this.pendingEdit });
+    if (this.stateKey) {
+      this.plugin.flowState.set(this.stateKey, {
+        selNodes: Array.from(this.selNodes),
+        selEdge: this.selEdge,
+        snap: this.snap,
+        undo: this.undoStack,
+        redo: this.redoStack,
+        pendingEdit: this.pendingEdit
+      });
+    }
+  }
+
+  checkpoint() {
+    this.undoStack.push(JSON.stringify(this.data));
+    if (this.undoStack.length > 60) this.undoStack.shift();
+    this.redoStack.length = 0;
+  }
+
+  undo() {
+    if (!this.undoStack.length) return;
+    this.redoStack.push(JSON.stringify(this.data));
+    this.data = JSON.parse(this.undoStack.pop());
+    this.selNodes.clear();
+    this.selEdge = null;
+    this.save(true);
+  }
+
+  redo() {
+    if (!this.redoStack.length) return;
+    this.undoStack.push(JSON.stringify(this.data));
+    this.data = JSON.parse(this.redoStack.pop());
+    this.selNodes.clear();
+    this.selEdge = null;
+    this.save(true);
   }
 
   save(rerender) {
@@ -2617,11 +2713,15 @@ class AstrolabeFlowWidget {
       });
       titleEl.addEventListener('blur', () => {
         const next = titleEl.innerText.replace(/\r?\n/g, ' ').trim() || 'Flowchart';
-        if (next !== this.data.title) { this.data.title = next; this.save(false); }
+        if (next !== this.data.title) { this.checkpoint(); this.data.title = next; this.save(false); }
       });
     }
 
-    if (!this.readOnly) this.buildTools(card);
+    if (!this.readOnly) {
+      this.buildTools(head);
+      this.inspectorEl = card.createDiv({ cls: 'aster-flow-inspector is-hidden' });
+      this.renderInspector();
+    }
 
     const stage = this.stage = card.createDiv({ cls: 'aster-flow-stage' });
     const canvas = this.canvas = stage.createDiv({ cls: 'aster-flow-canvas' });
@@ -2632,9 +2732,10 @@ class AstrolabeFlowWidget {
     this.markerId = `afa-${this.uid}`;
     this.markerSelId = `afs-${this.uid}`;
     for (const [id, cls] of [[this.markerId, 'aster-flow-arrow'], [this.markerSelId, 'aster-flow-arrow is-selected']]) {
-      const m = svgEl('marker', { id, viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '7', markerHeight: '7', orient: 'auto-start-reverse' }, defs);
+      const m = svgEl('marker', { id, viewBox: '0 0 10 10', refX: '8.5', refY: '5', markerWidth: '6.5', markerHeight: '6.5', orient: 'auto-start-reverse' }, defs);
       svgEl('path', { d: 'M0 0L10 5L0 10z', class: cls }, m);
     }
+    this.guideG = svgEl('g', { class: 'aster-flow-guides' }, svg);
     this.layer = canvas.createDiv({ cls: 'aster-flow-layer' });
 
     if (!this.readOnly) {
@@ -2642,16 +2743,32 @@ class AstrolabeFlowWidget {
       stage.addEventListener('keydown', (e) => {
         const t = e.target;
         if (t && (t.isContentEditable || t.tagName === 'INPUT')) return;
+        const mod = e.ctrlKey || e.metaKey;
+        if (mod && (e.key === 'z' || e.key === 'Z')) {
+          e.preventDefault(); e.stopPropagation();
+          if (e.shiftKey) this.redo(); else this.undo();
+          return;
+        }
+        if (mod && (e.key === 'y' || e.key === 'Y')) {
+          e.preventDefault(); e.stopPropagation(); this.redo(); return;
+        }
+        if (mod && (e.key === 'a' || e.key === 'A')) {
+          e.preventDefault(); e.stopPropagation();
+          this.selEdge = null;
+          this.selNodes = new Set(this.data.nodes.map(n => n.id));
+          this.applySelection();
+          return;
+        }
         if (e.key === 'Delete' || e.key === 'Backspace') {
           e.preventDefault(); e.stopPropagation(); this.deleteSelected();
         } else if (e.key === 'Escape') {
-          e.stopPropagation(); this.select(null);
+          e.stopPropagation(); this.clearSelection();
         }
       });
       stage.addEventListener('pointerdown', (e) => {
         if (e.target === stage || e.target === canvas || e.target === this.layer || e.target === svg) {
           stage.focus({ preventScroll: true });
-          this.select(null);
+          this.startMarquee(e);
         }
       });
     }
@@ -2660,42 +2777,158 @@ class AstrolabeFlowWidget {
     this.whenConnected(() => this.afterRender());
   }
 
-  buildTools(card) {
-    const tools = card.createDiv({ cls: 'aster-flow-tools' });
-    const mk = (label, title, fn, cls) => {
-      const b = tools.createEl('button', { cls: 'aster-flow-btn' + (cls ? ' ' + cls : ''), text: label });
+  buildTools(header) {
+    const tools = header.createDiv({ cls: 'aster-flow-tools-compact' });
+    const mkIcon = (icon, fb, title, fn, active, cls) => {
+      const b = tools.createEl('button', { cls: 'aster-flow-icon-btn' + (active ? ' is-active' : '') + (cls ? ' ' + cls : '') });
       b.type = 'button';
       b.title = title;
+      b.setAttribute('aria-label', title);
+      iconInto(b.createSpan({ cls: 'aster-icon-slot' }), icon, fb);
       b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
-      b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); });
+      b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(b); });
       return b;
     };
-    mk('+ Step', 'Add a process step', () => this.addNode('process'));
-    mk('+ Decision', 'Add a decision (diamond)', () => this.addNode('decision'));
-    mk('+ Start/End', 'Add a start / end terminal', () => this.addNode('terminal'));
-    mk('+ I/O', 'Add an input / output', () => this.addNode('data'));
-    mk('+ Note', 'Add a note', () => this.addNode('note'));
+
+    mkIcon('square', '▭', 'Add Step', () => this.addNode('process'));
+    mkIcon('diamond', '◇', 'Add Decision', () => this.addNode('decision'));
+    mkIcon('circle', '◯', 'Add Start / End', () => this.addNode('terminal'));
+    mkIcon('parallelogram', '▱', 'Add Input / Output', () => this.addNode('data'));
+    mkIcon('sticky-note', '✎', 'Add Note', () => this.addNode('note'));
     tools.createSpan({ cls: 'aster-flow-sep' });
-    mk('Auto-layout', 'Arrange everything neatly', () => this.autoLayout());
-    mk(this.data.dir === 'LR' ? '→ Left-right' : '↓ Top-down', 'Toggle flow direction', () => {
-      this.data.dir = this.data.dir === 'LR' ? 'TB' : 'LR';
-      this.autoLayout();
-    });
-    mk('Delete selected', 'Delete the selected node or arrow (Delete key)', () => this.deleteSelected(), 'is-danger');
+    mkIcon('undo-2', '↶', 'Undo (Ctrl+Z)', () => this.undo());
+    mkIcon('redo-2', '↷', 'Redo (Ctrl+Shift+Z)', () => this.redo());
     tools.createSpan({ cls: 'aster-flow-sep' });
-    mk('Copy Mermaid', 'Copy this chart as Mermaid code', () => {
+    mkIcon('layout-grid', '⊞', 'Auto-layout neatly', () => this.autoLayout());
+    mkIcon(this.data.dir === 'LR' ? 'arrow-right' : 'arrow-down', this.data.dir === 'LR' ? '→' : '↓',
+      this.data.dir === 'LR' ? 'Direction: Left → Right (click to switch)' : 'Direction: Top ↓ Bottom (click to switch)', () => {
+        this.checkpoint();
+        this.data.dir = this.data.dir === 'LR' ? 'TB' : 'LR';
+        this.autoLayout();
+      });
+    mkIcon(this.data.route === 'elbow' ? 'corner-down-right' : 'spline', this.data.route === 'elbow' ? '┐' : '∿',
+      this.data.route === 'elbow' ? 'Arrows: Elbow 90° (click for Curved)' : 'Arrows: Curved (click for Elbow 90°)', () => {
+        this.checkpoint();
+        this.data.route = this.data.route === 'elbow' ? 'curved' : 'elbow';
+        this.save(true);
+      }, this.data.route === 'elbow');
+    mkIcon('minimize-2', '⇕',
+      this.data.spacing === 'normal' ? 'Spacing: Normal (click for Compact)' : 'Spacing: Compact (click for Normal)', () => {
+        this.checkpoint();
+        this.data.spacing = this.data.spacing === 'normal' ? 'compact' : 'normal';
+        this.autoLayout();
+      }, this.data.spacing !== 'normal');
+    mkIcon('magnet', '🧲', this.snap ? 'Snap-to-grid: ON (hold Alt to bypass)' : 'Snap-to-grid: OFF', (b) => {
+      this.snap = !this.snap;
+      b.classList.toggle('is-active', this.snap);
+      this.persistState();
+    }, this.snap);
+    tools.createSpan({ cls: 'aster-flow-sep' });
+    mkIcon('copy', '📋', 'Copy as Mermaid code', () => {
       navigator.clipboard.writeText('```mermaid\n' + flowToMermaid(this.data) + '\n```').then(
         () => new Notice('Mermaid code copied.'),
         () => new Notice('Could not access clipboard.')
       );
     });
-    mk('Remove chart', 'Delete this flowchart', () => this.deleteBlock(), 'is-danger');
-    const hint = card.createDiv({ cls: 'aster-flow-hint' });
-    hint.textContent = 'Drag nodes to move · drag the round handle to connect (drop on empty space to create a new step) · double-click to rename';
+    mkIcon('trash-2', '×', 'Delete flowchart', () => this.deleteBlock(), false, 'is-danger');
+  }
+
+  renderInspector() {
+    if (!this.inspectorEl) return;
+    const bar = this.inspectorEl;
+    bar.empty();
+
+    if (this.selNodes.size > 0) {
+      bar.classList.remove('is-hidden');
+      const selected = this.data.nodes.filter(n => this.selNodes.has(n.id));
+      const first = selected[0];
+      bar.createSpan({
+        cls: 'aster-flow-insp-lbl',
+        text: selected.length > 1 ? `${selected.length} nodes` : 'Node'
+      });
+
+      const shapeWrap = bar.createDiv({ cls: 'aster-flow-insp-group' });
+      for (const [k, lbl] of Object.entries(FLOW_SHAPES)) {
+        const b = shapeWrap.createEl('button', {
+          cls: 'aster-flow-btn' + (selected.every(n => n.shape === k) ? ' is-active' : ''),
+          text: lbl
+        });
+        b.type = 'button';
+        b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+        b.addEventListener('click', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          this.checkpoint();
+          selected.forEach(n => { n.shape = k; });
+          this.save(true);
+        });
+      }
+
+      bar.createSpan({ cls: 'aster-flow-sep' });
+      const colWrap = bar.createDiv({ cls: 'aster-flow-insp-group' });
+      for (const c of FLOW_COLORS) {
+        const sw = colWrap.createEl('button', {
+          cls: 'aster-board-swatch' + (first && (first.color || 'auto') === c.id ? ' is-active' : '')
+        });
+        sw.type = 'button';
+        sw.title = `Color: ${c.label}`;
+        sw.style.background = c.hex;
+        sw.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+        sw.addEventListener('click', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          this.checkpoint();
+          selected.forEach(n => { n.color = c.id; });
+          this.save(true);
+        });
+      }
+
+      bar.createSpan({ cls: 'aster-flow-sep' });
+      const del = bar.createEl('button', { cls: 'aster-flow-btn is-danger', text: 'Delete' });
+      del.type = 'button';
+      del.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+      del.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); this.deleteSelected(); });
+      return;
+    }
+
+    if (this.selEdge != null && this.data.edges[this.selEdge]) {
+      bar.classList.remove('is-hidden');
+      const e = this.data.edges[this.selEdge];
+      const idx = this.selEdge;
+      bar.createSpan({ cls: 'aster-flow-insp-lbl', text: 'Arrow' });
+
+      const g1 = bar.createDiv({ cls: 'aster-flow-insp-group' });
+      const solidBtn = g1.createEl('button', { cls: 'aster-flow-btn' + (!e.dashed ? ' is-active' : ''), text: 'Solid' });
+      const dashBtn  = g1.createEl('button', { cls: 'aster-flow-btn' + (e.dashed ? ' is-active' : ''), text: 'Dashed' });
+      [solidBtn, dashBtn].forEach(b => { b.type = 'button'; b.addEventListener('pointerdown', ev => { ev.preventDefault(); ev.stopPropagation(); }); });
+      solidBtn.addEventListener('click', () => { this.checkpoint(); e.dashed = false; this.save(true); });
+      dashBtn.addEventListener('click',  () => { this.checkpoint(); e.dashed = true;  this.save(true); });
+
+      bar.createSpan({ cls: 'aster-flow-sep' });
+      const g2 = bar.createDiv({ cls: 'aster-flow-insp-group' });
+      const oneBtn  = g2.createEl('button', { cls: 'aster-flow-btn' + (!e.both ? ' is-active' : ''), text: 'One-way →' });
+      const bothBtn = g2.createEl('button', { cls: 'aster-flow-btn' + (e.both ? ' is-active' : ''), text: 'Two-way ↔' });
+      [oneBtn, bothBtn].forEach(b => { b.type = 'button'; b.addEventListener('pointerdown', ev => { ev.preventDefault(); ev.stopPropagation(); }); });
+      oneBtn.addEventListener('click',  () => { this.checkpoint(); e.both = false; this.save(true); });
+      bothBtn.addEventListener('click', () => { this.checkpoint(); e.both = true;  this.save(true); });
+
+      bar.createSpan({ cls: 'aster-flow-sep' });
+      const lblBtn = bar.createEl('button', { cls: 'aster-flow-btn', text: e.label ? 'Edit label' : '+ Label' });
+      lblBtn.type = 'button';
+      lblBtn.addEventListener('pointerdown', ev => { ev.preventDefault(); ev.stopPropagation(); });
+      lblBtn.addEventListener('click', () => this.editEdgeLabel(idx));
+
+      const del = bar.createEl('button', { cls: 'aster-flow-btn is-danger', text: 'Delete' });
+      del.type = 'button';
+      del.addEventListener('pointerdown', ev => { ev.preventDefault(); ev.stopPropagation(); });
+      del.addEventListener('click', () => this.deleteSelected());
+      return;
+    }
+
+    bar.classList.add('is-hidden');
   }
 
   createNodeEl(n) {
-    const el = this.layer.createDiv({ cls: `aster-flow-node shape-${n.shape}` });
+    const colCls = n.color && n.color !== 'auto' ? ` color-${n.color}` : '';
+    const el = this.layer.createDiv({ cls: `aster-flow-node shape-${n.shape}${colCls}` });
     el.dataset.id = n.id;
     el.style.left = `${n.x || 0}px`;
     el.style.top = `${n.y || 0}px`;
@@ -2705,14 +2938,14 @@ class AstrolabeFlowWidget {
     this.nodeEls.set(n.id, el);
     if (this.readOnly) return el;
 
-    const handle = el.createDiv({ cls: 'aster-flow-handle', attr: { title: 'Drag to connect' } });
+    const handle = el.createDiv({ cls: 'aster-flow-handle', attr: { title: 'Drag to connect (or drop on empty space for a new step)' } });
     handle.addEventListener('pointerdown', (e) => this.startLink(e, n));
     let lastTap = 0;
     el.addEventListener('pointerdown', (e) => {
       if (e.target.closest('.aster-flow-handle')) return;
       if (el.classList.contains('is-editing')) return;
       const now = Date.now();
-      if (now - lastTap < 350) { lastTap = 0; e.preventDefault(); e.stopPropagation(); this.startNodeEdit(n.id); return; }
+      if (now - lastTap < 350 && !e.shiftKey) { lastTap = 0; e.preventDefault(); e.stopPropagation(); this.startNodeEdit(n.id); return; }
       lastTap = now;
       this.startNodeDrag(e, n, el);
     });
@@ -2720,40 +2953,183 @@ class AstrolabeFlowWidget {
     return el;
   }
 
-  select(sel) {
-    this.sel = sel;
+  clearSelection() {
+    this.selNodes.clear();
+    this.selEdge = null;
+    this.persistState();
+    this.applySelection();
+  }
+
+  selectEdge(i) {
+    this.selNodes.clear();
+    this.selEdge = i;
     this.persistState();
     this.applySelection();
   }
 
   applySelection() {
     this.nodeEls.forEach((el, id) => {
-      el.classList.toggle('is-selected', !!this.sel && this.sel.type === 'node' && this.sel.id === id);
+      el.classList.toggle('is-selected', this.selNodes.has(id));
     });
+    this.renderInspector();
     this.redraw();
+  }
+
+  clearGuides() {
+    if (this.guideG) this.guideG.replaceChildren();
+  }
+
+  drawGuides(guides) {
+    if (!this.guideG) return;
+    this.guideG.replaceChildren();
+    const cw = this.canvas.offsetWidth || 400;
+    const ch = this.canvas.offsetHeight || 200;
+    for (const g of guides) {
+      if (g.axis === 'x') {
+        svgEl('line', { x1: g.pos, y1: 0, x2: g.pos, y2: ch, class: 'aster-flow-guide' }, this.guideG);
+      } else {
+        svgEl('line', { x1: 0, y1: g.pos, x2: cw, y2: g.pos, class: 'aster-flow-guide' }, this.guideG);
+      }
+    }
+  }
+
+  startMarquee(e) {
+    if (e.button !== 0) return;
+    const r = this.canvas.getBoundingClientRect();
+    const sx = e.clientX - r.left, sy = e.clientY - r.top;
+    let box = null;
+    let moved = false;
+
+    const mv = (ev) => {
+      const cx = ev.clientX - r.left, cy = ev.clientY - r.top;
+      if (!moved && Math.hypot(cx - sx, cy - sy) < 5) return;
+      if (!moved) {
+        moved = true;
+        box = this.layer.createDiv({ cls: 'aster-marquee' });
+      }
+      const x1 = Math.min(sx, cx), y1 = Math.min(sy, cy);
+      const w = Math.abs(cx - sx), h = Math.abs(cy - sy);
+      box.style.left = `${x1}px`;
+      box.style.top = `${y1}px`;
+      box.style.width = `${w}px`;
+      box.style.height = `${h}px`;
+    };
+
+    const up = (ev) => {
+      window.removeEventListener('pointermove', mv);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (box) box.remove();
+      if (!moved) {
+        if (!ev.shiftKey) this.clearSelection();
+        return;
+      }
+      const cx = ev.clientX - r.left, cy = ev.clientY - r.top;
+      const x1 = Math.min(sx, cx), y1 = Math.min(sy, cy);
+      const x2 = Math.max(sx, cx), y2 = Math.max(sy, cy);
+      if (!ev.shiftKey) this.selNodes.clear();
+      this.selEdge = null;
+      this.rects.forEach((nr, id) => {
+        if (nr.x < x2 && nr.x + nr.w > x1 && nr.y < y2 && nr.y + nr.h > y1) {
+          this.selNodes.add(id);
+        }
+      });
+      this.persistState();
+      this.applySelection();
+    };
+
+    window.addEventListener('pointermove', mv);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   }
 
   startNodeDrag(e, n, el) {
     e.preventDefault();
     e.stopPropagation();
     if (this.stage) this.stage.focus({ preventScroll: true });
-    this.select({ type: 'node', id: n.id });
-    const sx = e.clientX, sy = e.clientY, ox = n.x || 0, oy = n.y || 0;
+    this.selEdge = null;
+
+    if (e.shiftKey) {
+      if (this.selNodes.has(n.id)) this.selNodes.delete(n.id);
+      else this.selNodes.add(n.id);
+      this.persistState();
+      this.applySelection();
+      return;
+    }
+
+    if (!this.selNodes.has(n.id)) {
+      this.selNodes.clear();
+      this.selNodes.add(n.id);
+      this.persistState();
+      this.applySelection();
+    }
+
+    const dragNodes = this.data.nodes.filter(x => this.selNodes.has(x.id));
+    const origins = new Map(dragNodes.map(x => [x.id, { x: x.x || 0, y: x.y || 0 }]));
+    const primaryRect = this.rects.get(n.id) || { w: 96, h: 36 };
+    const others = this.data.nodes
+      .filter(x => !this.selNodes.has(x.id))
+      .map(x => this.rects.get(x.id))
+      .filter(Boolean);
+
+    const sx = e.clientX, sy = e.clientY;
     let moved = false;
+
     const mv = (ev) => {
-      const dx = ev.clientX - sx, dy = ev.clientY - sy;
+      let dx = ev.clientX - sx, dy = ev.clientY - sy;
       if (!moved && Math.hypot(dx, dy) < 3) return;
-      moved = true;
-      n.x = Math.max(0, Math.round(ox + dx));
-      n.y = Math.max(0, Math.round(oy + dy));
-      el.style.left = `${n.x}px`;
-      el.style.top = `${n.y}px`;
+      if (!moved) { moved = true; this.checkpoint(); }
+
+      const orig = origins.get(n.id);
+      let nx = Math.max(0, orig.x + dx);
+      let ny = Math.max(0, orig.y + dy);
+      const guides = [];
+
+      if (this.snap && !ev.altKey) {
+        const GRID = 12;
+        nx = Math.round(nx / GRID) * GRID;
+        ny = Math.round(ny / GRID) * GRID;
+
+        // Smart alignment guides against unselected nodes (edges + centers within 6px)
+        const tol = 6;
+        let snappedX = false, snappedY = false;
+        const pCx = nx + primaryRect.w / 2, pR = nx + primaryRect.w;
+        const pCy = ny + primaryRect.h / 2, pB = ny + primaryRect.h;
+
+        for (const o of others) {
+          if (!snappedX) {
+            const oCx = o.x + o.w / 2, oR = o.x + o.w;
+            if (Math.abs(pCx - oCx) <= tol) { nx = Math.round(oCx - primaryRect.w / 2); guides.push({ axis: 'x', pos: oCx }); snappedX = true; }
+            else if (Math.abs(nx - o.x) <= tol) { nx = o.x; guides.push({ axis: 'x', pos: o.x }); snappedX = true; }
+            else if (Math.abs(pR - oR) <= tol) { nx = Math.round(oR - primaryRect.w); guides.push({ axis: 'x', pos: oR }); snappedX = true; }
+          }
+          if (!snappedY) {
+            const oCy = o.y + o.h / 2, oB = o.y + o.h;
+            if (Math.abs(pCy - oCy) <= tol) { ny = Math.round(oCy - primaryRect.h / 2); guides.push({ axis: 'y', pos: oCy }); snappedY = true; }
+            else if (Math.abs(ny - o.y) <= tol) { ny = o.y; guides.push({ axis: 'y', pos: o.y }); snappedY = true; }
+            else if (Math.abs(pB - oB) <= tol) { ny = Math.round(oB - primaryRect.h); guides.push({ axis: 'y', pos: oB }); snappedY = true; }
+          }
+        }
+      }
+
+      const appliedDx = nx - orig.x;
+      const appliedDy = ny - orig.y;
+      for (const dn of dragNodes) {
+        const o0 = origins.get(dn.id);
+        dn.x = Math.max(0, Math.round(o0.x + appliedDx));
+        dn.y = Math.max(0, Math.round(o0.y + appliedDy));
+        const nel = this.nodeEls.get(dn.id);
+        if (nel) { nel.style.left = `${dn.x}px`; nel.style.top = `${dn.y}px`; }
+      }
+      this.drawGuides(guides);
       this.redraw();
     };
+
     const up = () => {
       window.removeEventListener('pointermove', mv);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      this.clearGuides();
       if (moved) this.save(false);
     };
     window.addEventListener('pointermove', mv);
@@ -2787,15 +3163,21 @@ class AstrolabeFlowWidget {
       if (tn && tn.closest('.aster-flow-canvas') === this.canvas) {
         const toId = tn.dataset.id;
         if (toId && toId !== node.id && !this.data.edges.some(x => x.from === node.id && x.to === toId)) {
-          this.data.edges.push({ from: node.id, to: toId, label: '' });
-          this.sel = { type: 'edge', i: this.data.edges.length - 1 };
+          this.checkpoint();
+          this.data.edges.push({ from: node.id, to: toId, label: '', dashed: false, both: false });
+          this.selNodes.clear();
+          this.selEdge = this.data.edges.length - 1;
           this.save(true);
         }
-      } else if (!tn && p.x > 0 && p.y > 0 && Math.hypot(p.x - sx, p.y - sy) > 24) {
+      } else if (!tn && p.x > 0 && p.y > 0 && Math.hypot(p.x - sx, p.y - sy) > 22) {
+        this.checkpoint();
         const id = this.nextId();
-        this.data.nodes.push({ id, shape: 'process', label: 'New step', x: Math.max(0, Math.round(p.x - 60)), y: Math.max(0, Math.round(p.y - 20)) });
-        this.data.edges.push({ from: node.id, to: id, label: '' });
-        this.sel = { type: 'node', id };
+        const gx = this.snap ? Math.round(Math.max(0, p.x - 48) / 12) * 12 : Math.max(0, Math.round(p.x - 48));
+        const gy = this.snap ? Math.round(Math.max(0, p.y - 18) / 12) * 12 : Math.max(0, Math.round(p.y - 18));
+        this.data.nodes.push({ id, shape: 'process', label: 'New step', x: gx, y: gy, color: 'auto' });
+        this.data.edges.push({ from: node.id, to: id, label: '', dashed: false, both: false });
+        this.selNodes = new Set([id]);
+        this.selEdge = null;
         this.pendingEdit = id;
         this.save(false);
         this.render();
@@ -2831,6 +3213,7 @@ class AstrolabeFlowWidget {
       el.classList.remove('is-editing');
       const val = lbl.innerText.replace(/\u00a0/g, ' ').replace(/\n+$/, '').trim();
       if (!cancel && val && val !== n.label) {
+        this.checkpoint();
         n.label = val;
         lbl.textContent = val;
         this.save(false);
@@ -2849,8 +3232,6 @@ class AstrolabeFlowWidget {
     lbl.addEventListener('blur', onBlur);
   }
 
-  rectOf(id) { return this.rects.get(id); }
-
   edgeGeom(i) {
     const e = this.data.edges[i];
     if (!e || e.from === e.to) return null;
@@ -2860,27 +3241,40 @@ class AstrolabeFlowWidget {
     const cb = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
     const dx = cb.x - ca.x, dy = cb.y - ca.y;
     const vertical = Math.abs(dy) * (a.w + b.w) >= Math.abs(dx) * (a.h + b.h);
-    let p1, p2, c1, c2;
+    let p1, p2, d, mid;
+
     if (vertical) {
       const s = dy >= 0 ? 1 : -1;
       p1 = { x: ca.x, y: ca.y + s * a.h / 2 };
       p2 = { x: cb.x, y: cb.y - s * b.h / 2 };
-      const k = Math.max(24, Math.abs(p2.y - p1.y) / 2);
-      c1 = { x: p1.x, y: p1.y + s * k };
-      c2 = { x: p2.x, y: p2.y - s * k };
+      if (this.data.route === 'elbow') {
+        const my = (p1.y + p2.y) / 2;
+        d = `M${p1.x} ${p1.y} L${p1.x} ${my} L${p2.x} ${my} L${p2.x} ${p2.y}`;
+        mid = { x: (p1.x + p2.x) / 2, y: my };
+      } else {
+        const k = Math.max(14, Math.abs(p2.y - p1.y) * 0.42);
+        const c1 = { x: p1.x, y: p1.y + s * k };
+        const c2 = { x: p2.x, y: p2.y - s * k };
+        d = `M${p1.x} ${p1.y} C${c1.x} ${c1.y} ${c2.x} ${c2.y} ${p2.x} ${p2.y}`;
+        mid = { x: (p1.x + 3 * c1.x + 3 * c2.x + p2.x) / 8, y: (p1.y + 3 * c1.y + 3 * c2.y + p2.y) / 8 };
+      }
     } else {
       const s = dx >= 0 ? 1 : -1;
       p1 = { x: ca.x + s * a.w / 2, y: ca.y };
       p2 = { x: cb.x - s * b.w / 2, y: cb.y };
-      const k = Math.max(24, Math.abs(p2.x - p1.x) / 2);
-      c1 = { x: p1.x + s * k, y: p1.y };
-      c2 = { x: p2.x - s * k, y: p2.y };
+      if (this.data.route === 'elbow') {
+        const mx = (p1.x + p2.x) / 2;
+        d = `M${p1.x} ${p1.y} L${mx} ${p1.y} L${mx} ${p2.y} L${p2.x} ${p2.y}`;
+        mid = { x: mx, y: (p1.y + p2.y) / 2 };
+      } else {
+        const k = Math.max(14, Math.abs(p2.x - p1.x) * 0.42);
+        const c1 = { x: p1.x + s * k, y: p1.y };
+        const c2 = { x: p2.x - s * k, y: p2.y };
+        d = `M${p1.x} ${p1.y} C${c1.x} ${c1.y} ${c2.x} ${c2.y} ${p2.x} ${p2.y}`;
+        mid = { x: (p1.x + 3 * c1.x + 3 * c2.x + p2.x) / 8, y: (p1.y + 3 * c1.y + 3 * c2.y + p2.y) / 8 };
+      }
     }
-    const mid = {
-      x: (p1.x + 3 * c1.x + 3 * c2.x + p2.x) / 8,
-      y: (p1.y + 3 * c1.y + 3 * c2.y + p2.y) / 8
-    };
-    return { p1, p2, c1, c2, mid };
+    return { p1, p2, d, mid };
   }
 
   redraw() {
@@ -2890,19 +3284,20 @@ class AstrolabeFlowWidget {
     for (const n of this.data.nodes) {
       const el = this.nodeEls.get(n.id);
       if (!el) continue;
-      const w = el.offsetWidth || 120, h = el.offsetHeight || 44;
+      const w = el.offsetWidth || 96, h = el.offsetHeight || 36;
       const x = n.x || 0, y = n.y || 0;
       rects.set(n.id, { x, y, w, h });
       maxX = Math.max(maxX, x + w);
       maxY = Math.max(maxY, y + h);
     }
     this.rects = rects;
-    const cw = Math.max(maxX + 50, 320), ch = Math.max(maxY + 50, 160);
+    const pad = this.data.spacing === 'normal' ? 40 : 26;
+    const cw = Math.max(maxX + pad, 280), ch = Math.max(maxY + pad, 120);
     this.canvas.style.width = `${cw}px`;
     this.canvas.style.height = `${ch}px`;
     this.svg.setAttribute('width', cw);
     this.svg.setAttribute('height', ch);
-    this.stage.style.height = `${Math.min(Math.max(ch, 180), 560)}px`;
+    this.stage.style.height = `${Math.min(Math.max(ch, 130), 540)}px`;
 
     this.svg.querySelectorAll('.aster-flow-edge').forEach(x => x.remove());
     this.layer.querySelectorAll('.aster-flow-edge-label').forEach(x => x.remove());
@@ -2910,19 +3305,25 @@ class AstrolabeFlowWidget {
     this.data.edges.forEach((e, i) => {
       const g = this.edgeGeom(i);
       if (!g) return;
-      const isSel = !!this.sel && this.sel.type === 'edge' && this.sel.i === i;
+      const isSel = this.selEdge === i;
       const grp = svgEl('g', { class: 'aster-flow-edge' + (isSel ? ' is-selected' : '') }, this.svg);
-      const d = `M${g.p1.x} ${g.p1.y} C${g.c1.x} ${g.c1.y} ${g.c2.x} ${g.c2.y} ${g.p2.x} ${g.p2.y}`;
       if (!this.readOnly) {
-        const hit = svgEl('path', { d, class: 'aster-flow-edge-hit' }, grp);
+        const hit = svgEl('path', { d: g.d, class: 'aster-flow-edge-hit' }, grp);
         hit.addEventListener('pointerdown', (ev) => {
           ev.preventDefault(); ev.stopPropagation();
           this.stage.focus({ preventScroll: true });
-          this.select({ type: 'edge', i });
+          this.selectEdge(i);
         });
         hit.addEventListener('dblclick', (ev) => { ev.preventDefault(); ev.stopPropagation(); this.editEdgeLabel(i); });
       }
-      svgEl('path', { d, class: 'aster-flow-edge-line', 'marker-end': `url(#${isSel ? this.markerSelId : this.markerId})` }, grp);
+      const lineAttrs = {
+        d: g.d,
+        class: 'aster-flow-edge-line' + (e.dashed ? ' is-dashed' : ''),
+        'marker-end': `url(#${isSel ? this.markerSelId : this.markerId})`
+      };
+      if (e.both) lineAttrs['marker-start'] = `url(#${isSel ? this.markerSelId : this.markerId})`;
+      svgEl('path', lineAttrs, grp);
+
       if (e.label) {
         const lab = this.layer.createDiv({ cls: 'aster-flow-edge-label' + (isSel ? ' is-selected' : ''), text: e.label });
         lab.style.left = `${g.mid.x}px`;
@@ -2930,7 +3331,7 @@ class AstrolabeFlowWidget {
         if (!this.readOnly) {
           lab.addEventListener('pointerdown', (ev) => {
             ev.preventDefault(); ev.stopPropagation();
-            this.select({ type: 'edge', i });
+            this.selectEdge(i);
           });
           lab.addEventListener('dblclick', (ev) => { ev.preventDefault(); ev.stopPropagation(); this.editEdgeLabel(i); });
         }
@@ -2957,7 +3358,8 @@ class AstrolabeFlowWidget {
       done = true;
       const v = inp.value.trim();
       inp.remove();
-      if (!cancel && v !== (e.label || '')) { e.label = v; this.save(false); }
+      if (!cancel && v !== (e.label || '')) { this.checkpoint(); e.label = v; this.save(false); }
+      this.renderInspector();
       this.redraw();
     };
     inp.addEventListener('keydown', (ev) => {
@@ -2981,11 +3383,12 @@ class AstrolabeFlowWidget {
           const r = this.rects.get(n.id);
           if (n.x != null && r) bottom = Math.max(bottom, (n.y || 0) + r.h);
         });
-        let x = 30;
+        let x = 20;
+        const gap = this.data.spacing === 'normal' ? 48 : 30;
         missing.forEach(n => {
-          n.x = x; n.y = bottom + 60;
+          n.x = x; n.y = bottom + gap;
           const r = this.rects.get(n.id);
-          x += (r ? r.w : 120) + 40;
+          x += (r ? r.w : 96) + 24;
         });
       }
       this.applyPositions();
@@ -2993,6 +3396,7 @@ class AstrolabeFlowWidget {
       if (!this.readOnly) this.save(false);
     }
     this.canvas.style.visibility = 'visible';
+    this.applySelection();
     if (this.pendingEdit && !this.readOnly) {
       const id = this.pendingEdit;
       this.pendingEdit = null;
@@ -3005,7 +3409,7 @@ class AstrolabeFlowWidget {
     const sizes = new Map();
     this.data.nodes.forEach(n => {
       const r = this.rects.get(n.id);
-      sizes.set(n.id, r ? { w: r.w, h: r.h } : { w: 120, h: 44 });
+      sizes.set(n.id, r ? { w: r.w, h: r.h } : { w: 96, h: 36 });
     });
     const out = flowAutoLayout(this.data, sizes);
     this.data.nodes.forEach(n => {
@@ -3022,46 +3426,52 @@ class AstrolabeFlowWidget {
   }
 
   autoLayout() {
+    this.checkpoint();
     this.runLayout();
     this.save(true);
   }
 
   addNode(shape) {
+    this.checkpoint();
     const id = this.nextId();
-    const label = shape === 'decision' ? 'Decision?' : shape === 'terminal' ? 'End' : shape === 'data' ? 'Input / Output' : shape === 'note' ? 'Note' : 'New step';
-    const node = { id, shape, label, x: null, y: null };
-    const from = this.sel && this.sel.type === 'node' ? this.data.nodes.find(n => n.id === this.sel.id) : null;
+    const label = shape === 'decision' ? 'Decision?' : shape === 'terminal' ? 'End' : shape === 'data' ? 'I/O' : shape === 'note' ? 'Note' : 'New step';
+    const node = { id, shape, label, x: null, y: null, color: 'auto' };
+    const firstSelId = this.selNodes.size === 1 ? Array.from(this.selNodes)[0] : null;
+    const from = firstSelId ? this.data.nodes.find(n => n.id === firstSelId) : null;
     const fr = from ? this.rects.get(from.id) : null;
+    const gap = this.data.spacing === 'normal' ? 56 : 32;
     if (from && fr) {
       const TB = this.data.dir !== 'LR';
-      node.x = Math.round(TB ? from.x : from.x + fr.w + 70);
-      node.y = Math.round(TB ? from.y + fr.h + 60 : from.y);
-      // avoid exact overlap with existing nodes
+      node.x = Math.round(TB ? from.x : from.x + fr.w + gap);
+      node.y = Math.round(TB ? from.y + fr.h + gap : from.y);
       let guard = 0;
-      while (guard++ < 20 && this.data.nodes.some(o => o.x != null && Math.abs(o.x - node.x) < 20 && Math.abs(o.y - node.y) < 20)) {
-        if (TB) node.x += 150; else node.y += 80;
+      while (guard++ < 20 && this.data.nodes.some(o => o.x != null && Math.abs(o.x - node.x) < 18 && Math.abs(o.y - node.y) < 18)) {
+        if (TB) node.x += 120; else node.y += 60;
       }
-      if (shape !== 'note') this.data.edges.push({ from: from.id, to: id, label: '' });
+      if (shape !== 'note') this.data.edges.push({ from: from.id, to: id, label: '', dashed: false, both: false });
     }
     this.data.nodes.push(node);
-    this.sel = { type: 'node', id };
+    this.selNodes = new Set([id]);
+    this.selEdge = null;
     this.pendingEdit = id;
     this.save(false);
     this.render();
   }
 
   deleteSelected() {
-    if (!this.sel) return;
-    if (this.sel.type === 'node') {
-      const id = this.sel.id;
-      this.data.nodes = this.data.nodes.filter(n => n.id !== id);
-      this.data.edges = this.data.edges.filter(e => e.from !== id && e.to !== id);
-    } else if (this.sel.type === 'edge') {
-      this.data.edges.splice(this.sel.i, 1);
+    if (this.selNodes.size === 0 && this.selEdge == null) return;
+    this.checkpoint();
+    if (this.selNodes.size > 0) {
+      const delSet = this.selNodes;
+      this.data.nodes = this.data.nodes.filter(n => !delSet.has(n.id));
+      this.data.edges = this.data.edges.filter(e => !delSet.has(e.from) && !delSet.has(e.to));
+      this.selNodes.clear();
+    } else if (this.selEdge != null) {
+      this.data.edges.splice(this.selEdge, 1);
+      this.selEdge = null;
     }
-    this.sel = null;
     if (this.data.nodes.length === 0) {
-      this.data.nodes.push({ id: 'n1', shape: 'process', label: 'Step', x: null, y: null });
+      this.data.nodes.push({ id: 'n1', shape: 'process', label: 'Step', x: null, y: null, color: 'auto' });
     }
     this.save(true);
   }
@@ -3099,13 +3509,29 @@ const BOARD_SWATCHES = [
 
 const BOARD_SIZES = [2, 4, 8];
 
+const BOARD_BGS = [
+  { id: 'dot',   label: 'Dot grid' },
+  { id: 'grid',  label: 'Graph paper' },
+  { id: 'lined', label: 'Ruled lines' },
+  { id: 'blank', label: 'Blank paper' }
+];
+
+const BOARD_STAMPS = [
+  { id: 'axes',    label: 'X / Y Coordinate Axes',  icon: 'axis-3d',  w: 180, h: 150 },
+  { id: 'benzene', label: 'Benzene Ring (aromatic)', icon: 'hexagon',  w: 92,  h: 100 },
+  { id: 'hex',     label: 'Hexagon / Cyclohexane',  icon: 'hexagon',  w: 92,  h: 100 },
+  { id: 'eq',      label: 'Equilibrium Arrow (⇌)',  icon: 'arrow-left-right', w: 120, h: 36 },
+  { id: 'rxn',     label: 'Reaction Arrow (→)',     icon: 'arrow-right',      w: 130, h: 36 },
+  { id: 'frame',   label: 'Dashed Formula Box',     icon: 'box-select',       w: 220, h: 110 }
+];
+
 function boardColor(c, kind) {
   if (!c || c === 'auto') return kind === 'hl' ? '#e5a812' : 'var(--aster-ink, var(--text-normal))';
   return c;
 }
 
 function parseBoardText(text) {
-  const out = { id: '', file: '', height: 420, view: { x: 40, y: 40, z: 1 }, items: [] };
+  const out = { id: '', file: '', height: 420, bg: 'dot', view: { x: 40, y: 40, z: 1 }, items: [] };
   const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
   let i = 0;
   for (; i < lines.length; i++) {
@@ -3117,6 +3543,7 @@ function parseBoardText(text) {
     const k = kv[1].toLowerCase(), v = kv[2].trim();
     if (k === 'id') out.id = v;
     else if (k === 'file') out.file = v;
+    else if (k === 'bg' && ['dot', 'grid', 'lined', 'blank'].includes(v.toLowerCase())) out.bg = v.toLowerCase();
     else if (k === 'height') {
       const n = parseInt(v, 10);
       if (n >= 160 && n <= 2400) out.height = n;
@@ -3140,6 +3567,7 @@ function serializeBoardText(b) {
   const lines = [];
   if (b.id) lines.push(`id: ${b.id}`);
   lines.push(`height: ${Math.round(b.height || 420)}`);
+  if (b.bg && b.bg !== 'dot') lines.push(`bg: ${b.bg}`);
   const v = b.view || { x: 40, y: 40, z: 1 };
   lines.push(`view: ${[v.x, v.y, v.z].map(n => Math.round(n * 100) / 100).join(',')}`);
   lines.push('---');
@@ -3219,7 +3647,7 @@ class AstrolabeBoardCore {
     this.items = this.board.items;
     this.uid = 1;
     this.items.forEach(it => { it._id = this.uid++; });
-    this.selected = this.ui.selected || null;
+    this.selectedIds = new Set(Array.isArray(this.ui.selectedIds) ? this.ui.selectedIds : []);
     this.els = new Map();
     this.cur = null;
     this.touches = new Map();
@@ -3251,7 +3679,8 @@ class AstrolabeBoardCore {
 
     if (!this.readOnly) this.buildToolbar();
 
-    const vp = this.vp = root.createDiv({ cls: 'aster-board-viewport' });
+    const vp = this.vp = root.createDiv({ cls: `aster-board-viewport bg-${this.board.bg || 'dot'}` });
+    this.bgHtmlLayer = vp.createDiv({ cls: 'aster-board-html is-under-ink' });
     this.svg = svgEl('svg', { class: 'aster-board-svg' }, vp);
     this.world = svgEl('g', null, this.svg);
     this.itemsG = svgEl('g', null, this.world);
@@ -3266,6 +3695,7 @@ class AstrolabeBoardCore {
       vp.addEventListener('pointercancel', (e) => this.onPointerUp(e));
       root.addEventListener('keydown', (e) => this.onKeyDown(e));
       root.addEventListener('keyup', (e) => { if (e.key === ' ') this.spaceDown = false; });
+      root.addEventListener('paste', (e) => this.onPaste(e));
     }
     vp.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
 
@@ -3334,6 +3764,11 @@ class AstrolabeBoardCore {
     }
 
     g = group();
+    btn(g, 'hexagon', '⬡', 'Math & Chemistry Stamps (Axes, Benzene, ⇌, →)', (b) => this.openStampsMenu(b));
+    btn(g, 'layout-template', '⊞', 'Insert Callout, Formula, Case, Table, or DSM Card', (b) => this.openBlocksMenu(b));
+    btn(g, 'grid-3x3', '▦', 'Paper background (Dot / Graph / Lined / Blank)', (b) => this.openBgMenu(b));
+
+    g = group();
     btn(g, 'undo-2', '↶', 'Undo (Ctrl+Z)', () => this.undo());
     btn(g, 'redo-2', '↷', 'Redo (Ctrl+Shift+Z)', () => this.redo());
     btn(g, 'zoom-out', '−', 'Zoom out', () => this.zoomBy(1 / 1.25));
@@ -3347,6 +3782,163 @@ class AstrolabeBoardCore {
     btn(g, 'more-horizontal', '⋯', 'More', (b) => this.openMenu(b));
   }
 
+  viewportCenterWorld() {
+    const r = this.vp.getBoundingClientRect();
+    const v = this.board.view;
+    return {
+      x: Math.round(((r.width || 500) / 2 - v.x) / v.z),
+      y: Math.round(((r.height || 360) / 2 - v.y) / v.z)
+    };
+  }
+
+  openBgMenu(anchor) {
+    const m = new Menu();
+    const cur = this.board.bg || 'dot';
+    for (const bg of BOARD_BGS) {
+      m.addItem(i => i.setTitle(bg.label).setChecked(cur === bg.id).onClick(() => {
+        this.board.bg = bg.id;
+        this.vp.className = `aster-board-viewport bg-${bg.id}`;
+        this.applyView();
+        this.markDirty();
+      }));
+    }
+    const r = anchor.getBoundingClientRect();
+    m.showAtPosition({ x: r.left, y: r.bottom + 4 });
+  }
+
+  openStampsMenu(anchor) {
+    const m = new Menu();
+    for (const st of BOARD_STAMPS) {
+      m.addItem(i => i.setTitle(st.label).setIcon(st.icon).onClick(() => this.insertStamp(st)));
+    }
+    const r = anchor.getBoundingClientRect();
+    m.showAtPosition({ x: r.left, y: r.bottom + 4 });
+  }
+
+  insertStamp(st) {
+    const c = this.viewportCenterWorld();
+    this.checkpoint();
+    const it = {
+      t: 'st',
+      k: st.id,
+      x: Math.round(c.x - st.w / 2),
+      y: Math.round(c.y - st.h / 2),
+      w: st.w,
+      h: st.h,
+      c: this.color,
+      sw: Math.max(2, Math.min(4, this.size)),
+      _id: this.uid++
+    };
+    this.items.push(it);
+    this.renderItem(it);
+    this.setTool('select', true);
+    this.select(it._id);
+    this.markDirty();
+  }
+
+  openBlocksMenu(anchor) {
+    const m = new Menu();
+    const addCard = (md, width) => {
+      const c = this.viewportCenterWorld();
+      const w = width || 340;
+      this.checkpoint();
+      const it = {
+        t: 't',
+        card: true,
+        x: Math.round(c.x - w / 2),
+        y: Math.round(c.y - 60),
+        w,
+        s: md,
+        _id: this.uid++
+      };
+      this.items.push(it);
+      this.renderItem(it);
+      this.setTool('select', true);
+      this.select(it._id);
+      this.markDirty();
+    };
+
+    m.addItem(i => i.setTitle('Formula Callout').setIcon('sigma').onClick(() => {
+      addCard('> [!formula] Formula\n> $$\\Delta G = \\Delta H - T\\Delta S$$', 320);
+    }));
+    m.addItem(i => i.setTitle('Important Callout').setIcon('alert-circle').onClick(() => {
+      addCard('> [!important] Important\n> Key concept or takeaway.', 320);
+    }));
+    m.addItem(i => i.setTitle('Example Callout').setIcon('sparkles').onClick(() => {
+      addCard('> [!example] Example\n> Worked example or calculation.', 320);
+    }));
+    m.addItem(i => i.setTitle('Note Callout').setIcon('pencil').onClick(() => {
+      addCard('> [!note] Note\n> Add note text here.', 320);
+    }));
+    m.addSeparator();
+    m.addItem(i => i.setTitle('Case Card').setIcon('briefcase').onClick(() => {
+      addCard([
+        '```astrolabe-case',
+        'title: Clinical Case',
+        'widths: 50, 50',
+        '---',
+        'Case scenario or problem statement.',
+        '---',
+        '| Key Points | Analysis |',
+        '| --- | --- |',
+        '| Point 1 | Notes |',
+        '```'
+      ].join('\n'), 400);
+    }));
+    m.addItem(i => i.setTitle('Table').setIcon('table').onClick(() => {
+      addCard([
+        '```astrolabe-table',
+        'title: Comparison Table',
+        'header: top',
+        'stripe: true',
+        'widths: 50, 50',
+        '---',
+        '| Column 1 | Column 2 |',
+        '| --- | --- |',
+        '| Value A | Value B |',
+        '```'
+      ].join('\n'), 380);
+    }));
+    m.addItem(i => i.setTitle('DSM-5 Criteria Card').setIcon('clipboard-list').onClick(() => {
+      addCard([
+        '```astrolabe-dsm',
+        'title: Disorder Name',
+        'code: F00.0',
+        'duration: ≥ 2 weeks',
+        'threshold: 5',
+        'specifiers: Mild, Moderate, Severe',
+        '---',
+        'A | Core symptoms and threshold',
+        '- [ ] Primary symptom ★',
+        '- [ ] Additional symptom',
+        'B | Clinically significant distress or impairment.',
+        'C | Rule-out: Not attributable to a substance or medical condition.',
+        '```'
+      ].join('\n'), 420);
+    }));
+    m.addItem(i => i.setTitle('Pull DSM Card from Vault…').setIcon('book-open').onClick(async () => {
+      const cards = await this.plugin.scanVaultDsmCards();
+      if (!cards.length) {
+        new Notice('No saved DSM cards found in your vault yet.');
+        return;
+      }
+      const sub = new Menu();
+      cards.slice(0, 18).forEach(entry => {
+        const lbl = entry.data.code ? `${entry.data.title} (${entry.data.code})` : entry.data.title;
+        sub.addItem(si => si.setTitle(lbl).onClick(() => {
+          const cloned = JSON.parse(JSON.stringify(entry.data));
+          cloned.criteria.forEach(cr => (cr.symptoms || []).forEach(s => { s.checked = false; }));
+          addCard('```astrolabe-dsm\n' + serializeDsmBlock(cloned) + '\n```', 420);
+        }));
+      });
+      const r2 = anchor.getBoundingClientRect();
+      sub.showAtPosition({ x: r2.left, y: r2.bottom + 4 });
+    }));
+
+    const r = anchor.getBoundingClientRect();
+    m.showAtPosition({ x: r.left, y: r.bottom + 4 });
+  }
+
   refreshToolbar() {
     if (!this.bar) return;
     this.toolBtns.forEach((b, id) => b.classList.toggle('is-active', id === this.tool));
@@ -3356,13 +3948,18 @@ class AstrolabeBoardCore {
 
   openMenu(anchor) {
     const m = new Menu();
+    if (this.selectedIds.size > 0) {
+      m.addItem(i => i.setTitle('Duplicate selected (Ctrl+D)').setIcon('copy').onClick(() => this.duplicateSelected()));
+      m.addItem(i => i.setTitle('Delete selected').setIcon('trash-2').onClick(() => this.deleteSelected()));
+      m.addSeparator();
+    }
     m.addItem(i => i.setTitle('Fit all content').setIcon('scan').onClick(() => this.fit()));
     m.addItem(i => i.setTitle('Clear board').setIcon('trash-2').onClick(() => {
       if (!this.items.length) return;
       this.checkpoint();
       this.items.length = 0;
       this.board.items = this.items;
-      this.selected = null;
+      this.selectedIds.clear();
       this.renderAll();
       this.markDirty();
     }));
@@ -3375,16 +3972,24 @@ class AstrolabeBoardCore {
     this.tool = t;
     this.ui.tool = t;
     this.root.dataset.tool = t;
-    if (!silent && !['select'].includes(t)) this.select(null);
+    if (!silent && t !== 'select') this.select(null);
     this.refreshToolbar();
   }
 
   setColor(c) {
     this.color = c;
     this.ui.color = c;
-    if (this.selected) {
-      const it = this.byId(this.selected);
-      if (it && it.t !== 't') { this.checkpoint(); it.c = c; this.renderItem(it); this.updateSelection(); this.markDirty(); }
+    if (this.selectedIds.size > 0) {
+      let changed = false;
+      for (const id of this.selectedIds) {
+        const it = this.byId(id);
+        if (it && it.t !== 't' && it.t !== 'img') {
+          if (!changed) { this.checkpoint(); changed = true; }
+          it.c = c;
+          this.renderItem(it);
+        }
+      }
+      if (changed) { this.updateSelection(); this.markDirty(); }
     }
     this.refreshToolbar();
   }
@@ -3421,10 +4026,22 @@ class AstrolabeBoardCore {
   applyView() {
     const v = this.board.view;
     this.world.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.z})`);
-    this.htmlLayer.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.z})`;
-    const g = 28 * v.z;
-    this.vp.style.backgroundSize = `${g}px ${g}px`;
-    this.vp.style.backgroundPosition = `${v.x}px ${v.y}px`;
+    const tf = `translate(${v.x}px, ${v.y}px) scale(${v.z})`;
+    this.htmlLayer.style.transform = tf;
+    if (this.bgHtmlLayer) this.bgHtmlLayer.style.transform = tf;
+    const bg = this.board.bg || 'dot';
+    if (bg === 'blank') {
+      this.vp.style.backgroundSize = '';
+      this.vp.style.backgroundPosition = '';
+    } else if (bg === 'lined') {
+      const lh = 30 * v.z;
+      this.vp.style.backgroundSize = `100% ${lh}px`;
+      this.vp.style.backgroundPosition = `0 ${v.y}px`;
+    } else {
+      const g = 28 * v.z;
+      this.vp.style.backgroundSize = `${g}px ${g}px`;
+      this.vp.style.backgroundPosition = `${v.x}px ${v.y}px`;
+    }
   }
 
   toWorld(ev) {
@@ -3464,6 +4081,9 @@ class AstrolabeBoardCore {
       const h = (el && el.offsetHeight) || it._h || 40;
       return { x1: it.x, y1: it.y, x2: it.x + (it.w || 240), y2: it.y + h };
     }
+    if (it.t === 'img' || it.t === 'st') {
+      return { x1: it.x, y1: it.y, x2: it.x + (it.w || 160), y2: it.y + (it.h || 120) };
+    }
     const pad = (it.w || 2) / 2 + 2;
     return {
       x1: Math.min(it.x1, it.x2) - pad, y1: Math.min(it.y1, it.y2) - pad,
@@ -3491,6 +4111,7 @@ class AstrolabeBoardCore {
   renderAll() {
     this.itemsG.replaceChildren();
     this.htmlLayer.replaceChildren();
+    if (this.bgHtmlLayer) this.bgHtmlLayer.replaceChildren();
     this.els.clear();
     for (const it of this.items) this.renderItem(it);
     this.updateSelection();
@@ -3499,13 +4120,171 @@ class AstrolabeBoardCore {
   renderItem(it) {
     const old = this.els.get(it._id);
     if (old) { old.remove(); this.els.delete(it._id); }
-    const el = it.t === 't' ? this.makeTextEl(it) : this.makeSvgItem(it);
+    const el = it.t === 't' ? this.makeTextEl(it) : it.t === 'img' ? this.makeImgEl(it) : this.makeSvgItem(it);
     if (el) this.els.set(it._id, el);
+  }
+
+  makeStampSvg(it, col) {
+    const g = svgEl('g', { transform: `translate(${it.x} ${it.y})` }, this.itemsG);
+    const sw = it.sw || 2;
+    const w = it.w || 120, h = it.h || 100;
+    const strokeAttrs = { fill: 'none', stroke: col, 'stroke-width': sw, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+
+    if (it.k === 'axes') {
+      const cx = Math.round(w * 0.5), cy = Math.round(h * 0.5);
+      // X & Y axes
+      svgEl('line', Object.assign({ x1: 8, y1: cy, x2: w - 8, y2: cy }, strokeAttrs), g);
+      svgEl('line', Object.assign({ x1: cx, y1: h - 8, x2: cx, y2: 8 }, strokeAttrs), g);
+      // Arrowheads
+      svgEl('path', Object.assign({ d: `M${w - 15} ${cy - 5}L${w - 8} ${cy}L${w - 15} ${cy + 5}` }, strokeAttrs), g);
+      svgEl('path', Object.assign({ d: `M${cx - 5} 15L${cx} 8L${cx + 5} 15` }, strokeAttrs), g);
+      // Subtle tick marks
+      const step = 24;
+      for (let dx = step; cx + dx < w - 18; dx += step) {
+        svgEl('line', Object.assign({ x1: cx + dx, y1: cy - 3.5, x2: cx + dx, y2: cy + 3.5 }, strokeAttrs, { 'stroke-width': 1.3 }), g);
+        svgEl('line', Object.assign({ x1: cx - dx, y1: cy - 3.5, x2: cx - dx, y2: cy + 3.5 }, strokeAttrs, { 'stroke-width': 1.3 }), g);
+      }
+      for (let dy = step; cy + dy < h - 18; dy += step) {
+        svgEl('line', Object.assign({ x1: cx - 3.5, y1: cy + dy, x2: cx + 3.5, y2: cy + dy }, strokeAttrs, { 'stroke-width': 1.3 }), g);
+        svgEl('line', Object.assign({ x1: cx - 3.5, y1: cy - dy, x2: cx + 3.5, y2: cy - dy }, strokeAttrs, { 'stroke-width': 1.3 }), g);
+      }
+    } else if (it.k === 'benzene' || it.k === 'hex') {
+      const cx = w / 2, cy = h / 2, r = Math.min(w, h) * 0.44;
+      const pts = [];
+      for (let k = 0; k < 6; k++) {
+        const a = (Math.PI / 3) * k - Math.PI / 2;
+        pts.push(`${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`);
+      }
+      svgEl('polygon', Object.assign({ points: pts.join(' ') }, strokeAttrs), g);
+      if (it.k === 'benzene') {
+        svgEl('circle', Object.assign({ cx, cy, r: (r * 0.58).toFixed(1) }, strokeAttrs), g);
+      }
+    } else if (it.k === 'eq') {
+      const y1 = Math.round(h * 0.38), y2 = Math.round(h * 0.62);
+      svgEl('path', Object.assign({ d: `M10 ${y1}H${w - 10}L${w - 20} ${y1 - 6}` }, strokeAttrs), g);
+      svgEl('path', Object.assign({ d: `M${w - 10} ${y2}H10L20 ${y2 + 6}` }, strokeAttrs), g);
+    } else if (it.k === 'rxn') {
+      const cy = Math.round(h * 0.55);
+      svgEl('line', Object.assign({ x1: 8, y1: cy, x2: w - 10, y2: cy }, strokeAttrs), g);
+      svgEl('path', Object.assign({ d: `M${w - 19} ${cy - 6}L${w - 9} ${cy}L${w - 19} ${cy + 6}` }, strokeAttrs), g);
+    } else if (it.k === 'frame') {
+      svgEl('rect', Object.assign({ x: 2, y: 2, width: w - 4, height: h - 4, rx: 10, 'stroke-dasharray': '6 5' }, strokeAttrs), g);
+    }
+    return g;
+  }
+
+  makeImgEl(it) {
+    const layer = this.bgHtmlLayer || this.htmlLayer;
+    const el = layer.createDiv({ cls: 'aster-board-img' });
+    el.style.left = `${it.x}px`;
+    el.style.top = `${it.y}px`;
+    el.style.width = `${it.w || 320}px`;
+    if (it.h) el.style.height = `${it.h}px`;
+
+    const f = this.plugin.app.vault.getAbstractFileByPath(normalizePath(it.src || ''));
+    if (f) {
+      const img = el.createEl('img', { cls: 'aster-board-img-el' });
+      img.src = this.plugin.app.vault.adapter.getResourcePath(f.path);
+      img.draggable = false;
+      img.addEventListener('load', () => {
+        if (!it.h && img.naturalWidth > 0) {
+          it.h = Math.round((it.w || 320) * (img.naturalHeight / img.naturalWidth));
+          el.style.height = `${it.h}px`;
+        }
+      });
+    } else {
+      el.createDiv({ cls: 'aster-board-missing', text: `Image not found: ${it.src || ''}` });
+    }
+
+    if (this.readOnly) return el;
+
+    const grip = el.createDiv({ cls: 'aster-board-text-grip', attr: { title: 'Drag to move image' } });
+    grip.textContent = '⠿';
+    const rz = el.createDiv({ cls: 'aster-board-img-rz', attr: { title: 'Drag to resize image' } });
+
+    grip.addEventListener('pointerdown', (e) => this.startHtmlGroupDrag(e, it, el));
+    rz.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const sx = e.clientX, ow = it.w || 320, oh = it.h || el.offsetHeight || 200;
+      const ratio = oh / Math.max(1, ow);
+      const z = this.board.view.z;
+      let moved = false;
+      const mv = (ev) => {
+        if (!moved) { moved = true; this.checkpoint(); }
+        it.w = Math.max(80, Math.round(ow + (ev.clientX - sx) / z));
+        it.h = Math.max(50, Math.round(it.w * ratio));
+        el.style.width = `${it.w}px`;
+        el.style.height = `${it.h}px`;
+        this.updateSelection();
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', mv);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        if (moved) this.markDirty();
+      };
+      window.addEventListener('pointermove', mv);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+    });
+
+    el.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.aster-board-text-grip, .aster-board-img-rz')) return;
+      if (this.tool === 'select') {
+        e.stopPropagation();
+        this.startHtmlGroupDrag(e, it, el);
+      }
+    });
+    return el;
+  }
+
+  async onPaste(e) {
+    if (this.readOnly) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+    const cd = e.clipboardData;
+    if (!cd || !cd.items) return;
+    let imgFile = null;
+    for (const item of Array.from(cd.items)) {
+      if (item.type && item.type.startsWith('image/')) {
+        imgFile = item.getAsFile();
+        break;
+      }
+    }
+    if (!imgFile) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    try {
+      const ext = (imgFile.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+      const fname = `astrolabe-board-${Date.now()}.${ext}`;
+      const srcPath = this.opts.sourcePath || '';
+      const targetPath = this.plugin.app.fileManager && this.plugin.app.fileManager.getAvailablePathForAttachment
+        ? await this.plugin.app.fileManager.getAvailablePathForAttachment(fname, srcPath)
+        : fname;
+      const buf = await imgFile.arrayBuffer();
+      await this.plugin.app.vault.createBinary(normalizePath(targetPath), buf);
+
+      const c = this.viewportCenterWorld();
+      const w = 360;
+      this.checkpoint();
+      const it = { t: 'img', src: targetPath, x: Math.round(c.x - w / 2), y: Math.round(c.y - 120), w, h: 0, _id: this.uid++ };
+      this.items.push(it);
+      this.renderItem(it);
+      this.setTool('select', true);
+      this.select(it._id);
+      this.markDirty();
+      new Notice(`Pasted image saved to ${targetPath}`);
+    } catch (err) {
+      console.error('Astrolabe board image paste failed', err);
+      new Notice('Astrolabe: could not save pasted image.');
+    }
   }
 
   makeSvgItem(it) {
     const col = boardColor(it.c, it.k);
     const w = it.w || 3;
+    if (it.t === 'st') return this.makeStampSvg(it, col);
     if (it.t === 's') {
       const pts = boardPts(it);
       if (!pts.length) return null;
@@ -3538,7 +4317,7 @@ class AstrolabeBoardCore {
   }
 
   makeTextEl(it) {
-    const el = this.htmlLayer.createDiv({ cls: 'aster-board-text' });
+    const el = this.htmlLayer.createDiv({ cls: 'aster-board-text' + (it.card ? ' is-card' : '') });
     el.style.left = `${it.x}px`;
     el.style.top = `${it.y}px`;
     el.style.width = `${it.w || 240}px`;
@@ -3548,17 +4327,22 @@ class AstrolabeBoardCore {
 
     const grip = el.createDiv({ cls: 'aster-board-text-grip', attr: { title: 'Drag to move' } });
     grip.textContent = '⠿';
+    const editBtn = el.createEl('button', { cls: 'aster-board-text-edit', text: '✎', attr: { title: 'Edit Markdown / block' } });
+    editBtn.type = 'button';
+    editBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+    editBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); this.editText(it, el); });
+
     const rz = el.createDiv({ cls: 'aster-board-text-rz', attr: { title: 'Drag to resize width' } });
-    grip.addEventListener('pointerdown', (e) => this.startTextDrag(e, it, el));
+    grip.addEventListener('pointerdown', (e) => this.startHtmlGroupDrag(e, it, el));
     rz.addEventListener('pointerdown', (e) => this.startTextResize(e, it, el));
     el.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.aster-board-text-grip, .aster-board-text-rz')) return;
+      if (e.target.closest('.aster-board-text-grip, .aster-board-text-rz, .aster-board-text-edit')) return;
       if (body.classList.contains('is-editing')) return;
-      if (this.tool === 'select') { e.stopPropagation(); this.select(it._id); this.startTextDrag(e, it, el); }
+      if (this.tool === 'select') { e.stopPropagation(); this.startHtmlGroupDrag(e, it, el); }
       else if (this.tool === 'text') { e.stopPropagation(); }
     });
     el.addEventListener('click', (e) => {
-      if (this.tool === 'text' && !body.classList.contains('is-editing') && !e.target.closest('.aster-board-text-grip, .aster-board-text-rz')) {
+      if (this.tool === 'text' && !body.classList.contains('is-editing') && !e.target.closest('.aster-board-text-grip, .aster-board-text-rz, .aster-board-text-edit')) {
         this.editText(it, el);
       }
     });
@@ -3654,27 +4438,65 @@ class AstrolabeBoardCore {
     body.addEventListener('blur', commit);
   }
 
-  startTextDrag(e, it, el) {
+  startHtmlGroupDrag(e, it, el) {
     e.preventDefault();
     e.stopPropagation();
-    this.select(it._id);
-    const sx = e.clientX, sy = e.clientY, ox = it.x, oy = it.y, z = this.board.view.z;
-    let moved = false;
+    this.root.focus({ preventScroll: true });
+    if (e.shiftKey) {
+      if (this.selectedIds.has(it._id)) this.selectedIds.delete(it._id);
+      else this.selectedIds.add(it._id);
+      this.ui.selectedIds = Array.from(this.selectedIds);
+      this.updateSelection();
+      return;
+    }
+    if (!this.selectedIds.has(it._id)) this.select(it._id);
+
+    const groupItems = this.items.filter(x => this.selectedIds.has(x._id));
+    const sx = e.clientX, sy = e.clientY, z = this.board.view.z;
+    const htmlOrigins = new Map();
+    for (const gi of groupItems) {
+      if (gi.t === 't' || gi.t === 'img') htmlOrigins.set(gi._id, { x: gi.x, y: gi.y });
+    }
+    let moved = false, lastDx = 0, lastDy = 0;
+
     const mv = (ev) => {
       const dx = (ev.clientX - sx) / z, dy = (ev.clientY - sy) / z;
       if (!moved && Math.hypot(dx, dy) * z < 3) return;
       if (!moved) { moved = true; this.checkpoint(); }
-      it.x = Math.round((ox + dx) * 10) / 10;
-      it.y = Math.round((oy + dy) * 10) / 10;
-      el.style.left = `${it.x}px`;
-      el.style.top = `${it.y}px`;
-      this.updateSelection();
+      lastDx = dx; lastDy = dy;
+      for (const gi of groupItems) {
+        const gel = this.els.get(gi._id);
+        if (!gel) continue;
+        if (gi.t === 't' || gi.t === 'img') {
+          const o = htmlOrigins.get(gi._id);
+          gi.x = Math.round((o.x + dx) * 10) / 10;
+          gi.y = Math.round((o.y + dy) * 10) / 10;
+          gel.style.left = `${gi.x}px`;
+          gel.style.top = `${gi.y}px`;
+        } else {
+          gel.setAttribute('transform', `translate(${dx} ${dy})`);
+        }
+      }
+      this.selG.setAttribute('transform', `translate(${dx} ${dy})`);
     };
+
     const up = () => {
       window.removeEventListener('pointermove', mv);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
-      if (moved) this.markDirty();
+      this.selG.removeAttribute('transform');
+      if (moved) {
+        for (const gi of groupItems) {
+          if (gi.t !== 't' && gi.t !== 'img') {
+            const gel = this.els.get(gi._id);
+            if (gel) gel.removeAttribute('transform');
+            this.translateItem(gi, lastDx, lastDy);
+            this.renderItem(gi);
+          }
+        }
+        this.updateSelection();
+        this.markDirty();
+      }
     };
     window.addEventListener('pointermove', mv);
     window.addEventListener('pointerup', up);
@@ -3709,19 +4531,21 @@ class AstrolabeBoardCore {
   byId(id) { return this.items.find(x => x._id === id) || null; }
 
   select(id) {
-    this.selected = id;
-    this.ui.selected = id;
+    this.selectedIds.clear();
+    if (id != null) this.selectedIds.add(id);
+    this.ui.selectedIds = Array.from(this.selectedIds);
     this.updateSelection();
   }
 
   updateSelection() {
     this.selG.replaceChildren();
-    this.els.forEach((el, id) => { if (el.classList) el.classList.toggle('is-selected', id === this.selected); });
-    if (!this.selected) return;
-    const it = this.byId(this.selected);
-    if (!it || it.t === 't') return;
-    const b = this.bboxOf(it);
-    svgEl('rect', { x: b.x1 - 3, y: b.y1 - 3, width: b.x2 - b.x1 + 6, height: b.y2 - b.y1 + 6, class: 'aster-board-sel', rx: 4 }, this.selG);
+    this.els.forEach((el, id) => { if (el.classList) el.classList.toggle('is-selected', this.selectedIds.has(id)); });
+    for (const id of this.selectedIds) {
+      const it = this.byId(id);
+      if (!it || it.t === 't' || it.t === 'img') continue;
+      const b = this.bboxOf(it);
+      svgEl('rect', { x: b.x1 - 3, y: b.y1 - 3, width: b.x2 - b.x1 + 6, height: b.y2 - b.y1 + 6, class: 'aster-board-sel', rx: 4 }, this.selG);
+    }
   }
 
   snapshot() {
@@ -3739,7 +4563,7 @@ class AstrolabeBoardCore {
     this.board.items = this.items;
     this.uid = 1;
     this.items.forEach(it => { it._id = this.uid++; });
-    this.selected = null;
+    this.selectedIds.clear();
     this.renderAll();
     this.markDirty();
   }
@@ -3765,11 +4589,37 @@ class AstrolabeBoardCore {
   }
 
   deleteSelected() {
-    const it = this.selected ? this.byId(this.selected) : null;
-    if (!it) return;
+    if (this.selectedIds.size === 0) return;
     this.checkpoint();
-    this.removeItem(it);
-    this.selected = null;
+    for (const id of Array.from(this.selectedIds)) {
+      const it = this.byId(id);
+      if (it) this.removeItem(it);
+    }
+    this.selectedIds.clear();
+    this.ui.selectedIds = [];
+    this.updateSelection();
+    this.markDirty();
+  }
+
+  duplicateSelected() {
+    if (this.selectedIds.size === 0) return;
+    this.checkpoint();
+    const nextSel = new Set();
+    const clones = [];
+    for (const it of this.items) {
+      if (!this.selectedIds.has(it._id)) continue;
+      const copy = JSON.parse(JSON.stringify(it, (k, v) => (k.charAt(0) === '_' ? undefined : v)));
+      this.translateItem(copy, 22, 22);
+      copy._id = this.uid++;
+      clones.push(copy);
+      nextSel.add(copy._id);
+    }
+    for (const c of clones) {
+      this.items.push(c);
+      this.renderItem(c);
+    }
+    this.selectedIds = nextSel;
+    this.ui.selectedIds = Array.from(nextSel);
     this.updateSelection();
     this.markDirty();
   }
@@ -3788,15 +4638,14 @@ class AstrolabeBoardCore {
     }
     if (it.t === 'l' || it.t === 'a') return distToSeg(p.x, p.y, it.x1, it.y1, it.x2, it.y2) <= (it.w || 2) / 2 + tol;
     const b = this.bboxOf(it);
-    if (it.t === 't') return p.x >= b.x1 - tol && p.x <= b.x2 + tol && p.y >= b.y1 - tol && p.y <= b.y2 + tol;
     return p.x >= b.x1 - tol && p.x <= b.x2 + tol && p.y >= b.y1 - tol && p.y <= b.y2 + tol;
   }
 
-  topHit(p, skipText) {
+  topHit(p, skipHtml) {
     const tol = 6 / this.board.view.z;
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i];
-      if (skipText && it.t === 't') continue;
+      if (skipHtml && (it.t === 't' || it.t === 'img')) continue;
       if (this.hitItem(it, p, tol)) return it;
     }
     return null;
@@ -3806,7 +4655,7 @@ class AstrolabeBoardCore {
     const r = (n) => Math.round(n * 10) / 10;
     if (it.t === 's') {
       for (let i = 0; i + 2 < it.p.length; i += 3) { it.p[i] = r(it.p[i] + dx); it.p[i + 1] = r(it.p[i + 1] + dy); }
-    } else if (it.t === 't') {
+    } else if (it.t === 't' || it.t === 'img' || it.t === 'st') {
       it.x = r(it.x + dx); it.y = r(it.y + dy);
     } else {
       it.x1 = r(it.x1 + dx); it.x2 = r(it.x2 + dx); it.y1 = r(it.y1 + dy); it.y2 = r(it.y2 + dy);
@@ -3860,11 +4709,22 @@ class AstrolabeBoardCore {
     } else if (tool === 'select') {
       const hit = this.topHit(w, true);
       if (hit) {
-        this.select(hit._id);
-        this.cur = { id: e.pointerId, mode: 'move', item: hit, start: w, dx: 0, dy: 0, checkpointed: false };
+        if (e.shiftKey) {
+          if (this.selectedIds.has(hit._id)) this.selectedIds.delete(hit._id);
+          else this.selectedIds.add(hit._id);
+          this.ui.selectedIds = Array.from(this.selectedIds);
+          this.updateSelection();
+        } else {
+          if (!this.selectedIds.has(hit._id)) this.select(hit._id);
+          const groupItems = this.items.filter(x => this.selectedIds.has(x._id));
+          const htmlOrigins = new Map();
+          groupItems.forEach(gi => { if (gi.t === 't' || gi.t === 'img') htmlOrigins.set(gi._id, { x: gi.x, y: gi.y }); });
+          this.cur = { id: e.pointerId, mode: 'move', items: groupItems, htmlOrigins, start: w, dx: 0, dy: 0 };
+        }
       } else {
-        this.select(null);
-        this.cur = { id: e.pointerId, mode: 'pan', sx: e.clientX, sy: e.clientY, vx: v.x, vy: v.y };
+        if (!e.shiftKey) this.select(null);
+        const rect = svgEl('rect', { x: w.x, y: w.y, width: 0, height: 0, class: 'aster-board-marquee' }, this.previewG);
+        this.cur = { id: e.pointerId, mode: 'marquee', start: w, end: w, rect, additive: e.shiftKey };
       }
     }
     e.preventDefault();
@@ -3928,9 +4788,28 @@ class AstrolabeBoardCore {
     } else if (c.mode === 'move') {
       const w = this.toWorld(e);
       c.dx = w.x - c.start.x; c.dy = w.y - c.start.y;
-      const el = this.els.get(c.item._id);
-      if (el) el.setAttribute('transform', `translate(${c.dx} ${c.dy})`);
+      for (const gi of c.items) {
+        const gel = this.els.get(gi._id);
+        if (!gel) continue;
+        if (gi.t === 't' || gi.t === 'img') {
+          const o = c.htmlOrigins.get(gi._id);
+          gi.x = Math.round((o.x + c.dx) * 10) / 10;
+          gi.y = Math.round((o.y + c.dy) * 10) / 10;
+          gel.style.left = `${gi.x}px`;
+          gel.style.top = `${gi.y}px`;
+        } else {
+          gel.setAttribute('transform', `translate(${c.dx} ${c.dy})`);
+        }
+      }
       this.selG.setAttribute('transform', `translate(${c.dx} ${c.dy})`);
+    } else if (c.mode === 'marquee') {
+      const w = this.toWorld(e);
+      c.end = w;
+      const x = Math.min(c.start.x, w.x), y = Math.min(c.start.y, w.y);
+      c.rect.setAttribute('x', x);
+      c.rect.setAttribute('y', y);
+      c.rect.setAttribute('width', Math.abs(w.x - c.start.x));
+      c.rect.setAttribute('height', Math.abs(w.y - c.start.y));
     }
     e.preventDefault();
   }
@@ -3976,14 +4855,47 @@ class AstrolabeBoardCore {
       }
     } else if (c.mode === 'move') {
       this.selG.removeAttribute('transform');
-      const el = this.els.get(c.item._id);
-      if (el) el.removeAttribute('transform');
+      for (const gi of c.items) {
+        if (gi.t !== 't' && gi.t !== 'img') {
+          const gel = this.els.get(gi._id);
+          if (gel) gel.removeAttribute('transform');
+        }
+      }
       if (Math.hypot(c.dx, c.dy) * z >= 2) {
+        // Restore HTML origins briefly so checkpoint captures pre-move coordinates cleanly
+        for (const gi of c.items) {
+          if (gi.t === 't' || gi.t === 'img') {
+            const o = c.htmlOrigins.get(gi._id);
+            gi.x = o.x; gi.y = o.y;
+          }
+        }
         this.checkpoint();
-        this.translateItem(c.item, c.dx, c.dy);
-        this.renderItem(c.item);
+        for (const gi of c.items) {
+          this.translateItem(gi, c.dx, c.dy);
+          if (gi.t === 't' || gi.t === 'img') {
+            const gel = this.els.get(gi._id);
+            if (gel) { gel.style.left = `${gi.x}px`; gel.style.top = `${gi.y}px`; }
+          } else {
+            this.renderItem(gi);
+          }
+        }
         this.updateSelection();
         this.markDirty();
+      }
+    } else if (c.mode === 'marquee') {
+      c.rect.remove();
+      const x1 = Math.min(c.start.x, c.end.x), y1 = Math.min(c.start.y, c.end.y);
+      const x2 = Math.max(c.start.x, c.end.x), y2 = Math.max(c.start.y, c.end.y);
+      if (Math.hypot(x2 - x1, y2 - y1) * z >= 5) {
+        if (!c.additive) this.selectedIds.clear();
+        for (const it of this.items) {
+          const b = this.bboxOf(it);
+          if (b.x1 < x2 && b.x2 > x1 && b.y1 < y2 && b.y2 > y1) {
+            this.selectedIds.add(it._id);
+          }
+        }
+        this.ui.selectedIds = Array.from(this.selectedIds);
+        this.updateSelection();
       }
     } else if (c.mode === 'textclick') {
       if (!c.moved) {
@@ -4008,6 +4920,7 @@ class AstrolabeBoardCore {
     if (!c) return;
     if (c.path) c.path.remove();
     if (c.preview) c.preview.remove();
+    if (c.rect) c.rect.remove();
     this.cur = null;
   }
 
@@ -4016,13 +4929,15 @@ class AstrolabeBoardCore {
     let removed = false;
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i];
+      if (it.t === 'img') continue; // Don't accidentally erase pasted reference images with pen eraser
       if (this.hitItem(it, p, tol)) {
         if (!this.cur.checkpointed) { this.checkpoint(); this.cur.checkpointed = true; }
         this.removeItem(it);
+        this.selectedIds.delete(it._id);
         removed = true;
       }
     }
-    if (removed) { this.selected = null; this.updateSelection(); this.markDirty(); }
+    if (removed) { this.updateSelection(); this.markDirty(); }
   }
 
   beginGesture() {
@@ -4070,6 +4985,8 @@ class AstrolabeBoardCore {
     const mod = e.ctrlKey || e.metaKey;
     if (mod && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); e.stopPropagation(); if (e.shiftKey) this.redo(); else this.undo(); return; }
     if (mod && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); e.stopPropagation(); this.redo(); return; }
+    if (mod && (e.key === 'd' || e.key === 'D')) { e.preventDefault(); e.stopPropagation(); this.duplicateSelected(); return; }
+    if (mod && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); e.stopPropagation(); this.selectedIds = new Set(this.items.map(x => x._id)); this.updateSelection(); return; }
     if (e.key === ' ') { e.preventDefault(); e.stopPropagation(); this.spaceDown = true; return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); this.deleteSelected(); return; }
     if (e.key === 'Escape') {
@@ -4324,6 +5241,13 @@ class AstrolabePlugin extends Plugin {
         if (!this.data.shorthands.some(s => s && s.type === sh.type)) this.data.shorthands.push(sh);
       }
       this.data._diagramsInitialized = true;
+      this.saveData(this.data);
+    }
+    if (!this.data._formulaInitialized) {
+      if (!this.data.shorthands.some(s => s && s.type === 'formula')) {
+        this.data.shorthands.push({ trigger: 'eq:', type: 'formula', title: 'Formula' });
+      }
+      this.data._formulaInitialized = true;
       this.saveData(this.data);
     }
     this._lastSpaceAt = 0;

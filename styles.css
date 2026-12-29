@@ -1498,10 +1498,11 @@ body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-ty
 
 .aster-flow-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 13px;
+  padding: 6px 11px;
   background-color: var(--aster-pale, var(--background-secondary));
   border-bottom: 1px solid var(--aster-edge, var(--background-modifier-border));
 }
@@ -1511,6 +1512,105 @@ body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-ty
   align-items: center;
   gap: 7px;
   min-width: 0;
+}
+
+.aster-flow-tools-compact {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+
+.aster-flow-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--aster-ink, var(--text-normal));
+  cursor: pointer;
+  box-shadow: none !important;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.aster-flow-icon-btn:hover {
+  background-color: var(--aster-soft, var(--background-modifier-hover));
+  color: var(--aster-tabink, var(--text-accent));
+}
+
+.aster-flow-icon-btn.is-active {
+  background-color: var(--aster-tab, var(--interactive-accent));
+  border-color: var(--aster-hot, var(--interactive-accent));
+  color: var(--aster-tabink, var(--text-on-accent));
+}
+
+.aster-flow-icon-btn.is-danger {
+  color: var(--aster-red, #d44c47);
+}
+
+.aster-flow-icon-btn.is-danger:hover {
+  background-color: var(--aster-red-bg, #fdebec);
+}
+
+.aster-flow-inspector {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  background-color: var(--aster-bg, var(--background-primary));
+  border-bottom: 1px dashed var(--aster-edge, var(--background-modifier-border));
+}
+
+.aster-flow-inspector.is-hidden {
+  display: none;
+}
+
+.aster-flow-insp-lbl {
+  font-family: var(--font-interface);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--aster-dim, var(--text-muted));
+}
+
+.aster-flow-insp-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.aster-flow-btn.is-active {
+  background-color: var(--aster-tab, var(--interactive-accent));
+  border-color: var(--aster-hot, var(--interactive-accent));
+  color: var(--aster-tabink, var(--text-on-accent));
+  font-weight: 600;
+}
+
+.aster-flow-guide {
+  stroke: var(--aster-love, var(--interactive-accent));
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.aster-flow-edge-line.is-dashed {
+  stroke-dasharray: 6 4;
+}
+
+.aster-marquee {
+  position: absolute;
+  pointer-events: none;
+  border: 1px dashed var(--aster-love, var(--interactive-accent));
+  background-color: color-mix(in srgb, var(--aster-love, #b56178) 12%, transparent);
+  border-radius: 4px;
+  z-index: 8;
 }
 
 .aster-flow-tools {
@@ -1637,9 +1737,9 @@ body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-ty
 
 .aster-flow-node {
   position: absolute;
-  min-width: 96px;
-  max-width: 220px;
-  padding: 9px 15px;
+  min-width: 78px;
+  max-width: 210px;
+  padding: 6px 12px;
   pointer-events: auto;
   cursor: grab;
   user-select: none;
@@ -1656,11 +1756,11 @@ body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-ty
 .aster-flow-bg {
   position: absolute;
   inset: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   background-color: var(--aster-pale, var(--background-secondary));
   border: 1.5px solid var(--aster-edge, var(--background-modifier-border));
-  box-shadow: 0 2px 6px rgba(31, 24, 32, 0.05);
-  transition: border-color 110ms ease, box-shadow 110ms ease;
+  box-shadow: 0 2px 5px rgba(31, 24, 32, 0.05);
+  transition: border-color 110ms ease, box-shadow 110ms ease, background-color 110ms ease;
 }
 
 .aster-flow-node.shape-terminal .aster-flow-bg {
@@ -1670,9 +1770,9 @@ body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-ty
 }
 
 .aster-flow-node.shape-decision {
-  min-width: 112px;
-  min-height: 58px;
-  padding: 14px 24px;
+  min-width: 96px;
+  min-height: 48px;
+  padding: 11px 20px;
 }
 
 .aster-flow-node.shape-decision .aster-flow-bg {
@@ -1691,6 +1791,28 @@ body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-ty
 .aster-flow-node.shape-note .aster-flow-bg {
   border-style: dashed;
   background-color: var(--aster-bg, var(--background-primary));
+}
+
+/* Per-node Aster color accents */
+.aster-flow-node.color-rose .aster-flow-bg {
+  background-color: color-mix(in srgb, #b56178 16%, var(--aster-bg, var(--background-primary)));
+  border-color: #b56178;
+}
+.aster-flow-node.color-cobalt .aster-flow-bg {
+  background-color: color-mix(in srgb, #5d87a4 16%, var(--aster-bg, var(--background-primary)));
+  border-color: #5d87a4;
+}
+.aster-flow-node.color-sage .aster-flow-bg {
+  background-color: color-mix(in srgb, #448361 16%, var(--aster-bg, var(--background-primary)));
+  border-color: #448361;
+}
+.aster-flow-node.color-amber .aster-flow-bg {
+  background-color: color-mix(in srgb, #c79244 18%, var(--aster-bg, var(--background-primary)));
+  border-color: #c79244;
+}
+.aster-flow-node.color-plum .aster-flow-bg {
+  background-color: color-mix(in srgb, #8a74b8 16%, var(--aster-bg, var(--background-primary)));
+  border-color: #8a74b8;
 }
 
 .aster-flow-node.is-selected .aster-flow-bg {
@@ -1912,8 +2034,196 @@ body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-ty
   touch-action: none;
   user-select: none;
   background-color: var(--aster-bg, var(--background-primary));
+}
+
+.aster-board-viewport.bg-dot {
   background-image: radial-gradient(color-mix(in srgb, var(--aster-edge, #c9bfc2) 65%, transparent) 1.1px, transparent 1.1px);
   background-size: 28px 28px;
+}
+
+.aster-board-viewport.bg-grid {
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--aster-edge, #c9bfc2) 42%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--aster-edge, #c9bfc2) 42%, transparent) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.aster-board-viewport.bg-lined {
+  background-image: linear-gradient(to bottom, transparent calc(100% - 1px), color-mix(in srgb, var(--aster-edge, #c9bfc2) 55%, transparent) calc(100% - 1px));
+  background-size: 100% 30px;
+}
+
+.aster-board-viewport.bg-blank {
+  background-image: none;
+}
+
+.aster-board-marquee {
+  fill: color-mix(in srgb, var(--aster-love, #b56178) 12%, transparent);
+  stroke: var(--aster-love, var(--interactive-accent));
+  stroke-width: 1.25;
+  stroke-dasharray: 4 3;
+}
+
+.aster-board-html.is-under-ink {
+  z-index: 1;
+}
+
+.aster-board-svg {
+  z-index: 2;
+}
+
+.aster-board-html:not(.is-under-ink) {
+  z-index: 3;
+}
+
+.aster-board-text.is-card {
+  background-color: var(--aster-bg, var(--background-primary));
+  border-color: color-mix(in srgb, var(--aster-edge, #d6cdd0) 65%, transparent);
+  box-shadow: 0 3px 12px rgba(31, 24, 32, 0.06);
+}
+
+.aster-board-text-edit {
+  position: absolute;
+  top: -10px;
+  left: 30px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  background-color: var(--aster-bg, var(--background-primary));
+  color: var(--aster-dim, var(--text-muted));
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+  opacity: 0;
+  box-shadow: none !important;
+  transition: opacity 110ms ease, color 110ms ease;
+}
+
+.aster-board-text:hover .aster-board-text-edit,
+.aster-board-text.is-selected .aster-board-text-edit {
+  opacity: 1;
+}
+
+.aster-board-text-edit:hover {
+  color: var(--aster-love, var(--text-accent));
+  border-color: var(--aster-love, var(--interactive-accent));
+}
+
+.aster-board-img {
+  position: absolute;
+  pointer-events: auto;
+  border-radius: 8px;
+  border: 1.5px solid transparent;
+  box-sizing: border-box;
+  transition: border-color 110ms ease;
+}
+
+.aster-board-img:hover {
+  border-color: var(--aster-edge, var(--background-modifier-border));
+}
+
+.aster-board-img.is-selected {
+  border-color: var(--aster-love, var(--interactive-accent));
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--aster-love, #b56178) 25%, transparent);
+}
+
+.aster-board-img-el {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 7px;
+  pointer-events: none;
+}
+
+.aster-board-img-rz {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background-color: var(--aster-love, var(--interactive-accent));
+  border: 2px solid var(--aster-bg, var(--background-primary));
+  cursor: nwse-resize;
+  opacity: 0;
+  transition: opacity 110ms ease;
+}
+
+.aster-board-img:hover .aster-board-img-rz,
+.aster-board-img.is-selected .aster-board-img-rz {
+  opacity: 1;
+}
+
+.aster-board-img:hover .aster-board-text-grip,
+.aster-board-img.is-selected .aster-board-text-grip {
+  opacity: 1;
+}
+
+/* ==========================================================================
+   Formula Callout ([!formula] — Compact Academic Math / Chemistry Box)
+   ========================================================================== */
+
+.callout[data-callout="formula"] {
+  padding: 0 !important;
+  border: 1px solid color-mix(in srgb, var(--aster-foam, #458a85) 36%, var(--aster-edge, var(--background-modifier-border))) !important;
+  border-radius: 10px !important;
+  background-color: var(--aster-bg, var(--background-primary)) !important;
+  box-shadow: none !important;
+  overflow: hidden;
+}
+
+.callout[data-callout="formula"] > .callout-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px !important;
+  background-color: color-mix(in srgb, var(--aster-foam, #458a85) 12%, var(--aster-bg, var(--background-primary))) !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--aster-foam, #458a85) 22%, var(--aster-edge, var(--background-modifier-border)));
+  color: var(--aster-foam, #458a85) !important;
+  font-family: var(--font-interface);
+  font-size: 10.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1.4;
+}
+
+.callout[data-callout="formula"].is-collapsed > .callout-title {
+  border-bottom: 0;
+}
+
+.callout[data-callout="formula"] > .callout-title .callout-icon {
+  width: 13px;
+  height: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.callout[data-callout="formula"] > .callout-title .callout-icon svg {
+  display: none !important;
+}
+
+.callout[data-callout="formula"] > .callout-title .callout-icon::before {
+  content: "∑";
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--aster-foam, #458a85);
+}
+
+.callout[data-callout="formula"] > .callout-content {
+  padding: 9px 14px !important;
+  color: var(--aster-ink, var(--text-normal));
+}
+
+.callout[data-callout="formula"] > .callout-content > :first-child {
+  margin-top: 0 !important;
+}
+
+.callout[data-callout="formula"] > .callout-content > :last-child {
+  margin-bottom: 0 !important;
 }
 
 .aster-board[data-tool="hand"] .aster-board-viewport { cursor: grab; }

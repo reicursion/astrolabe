@@ -165,11 +165,26 @@ const BG_COLOR_SWATCHES = [
   { label: 'Lavender', value: 'rgba(170, 148, 214, 0.34)' }
 ];
 
+const DEFAULT_SHORTHANDS = [
+  { trigger: '!!',    type: 'important', title: 'Important' },
+  { trigger: '??',    type: 'question',  title: 'Question' },
+  { trigger: 'ex:',   type: 'example',   title: 'Example' },
+  { trigger: 'tip:',  type: 'tip',       title: 'Tip' },
+  { trigger: 'warn:', type: 'warning',   title: 'Warning' },
+  { trigger: 'note:', type: 'note',      title: 'Note' },
+  { trigger: 'def:',  type: 'abstract',  title: 'Definition' },
+  { trigger: 'exam:', type: 'exam',      title: 'Exam' },
+  { trigger: 'case:', type: 'case',      title: 'Clinical Case' },
+  { trigger: 'tbl:',  type: 'table',     title: 'Comparison Table' }
+];
+
 const DEFAULT_SETTINGS = {
   showBar: true,
   toolbarStyle: 'glass',
   toolbarPosition: 'top',
   toolbarItems: DEFAULT_TOOLBAR_ITEMS.slice(),
+  enableShorthands: true,
+  shorthands: DEFAULT_SHORTHANDS.map(s => Object.assign({}, s)),
   lastTextColor: '#b56178',
   lastBgColor: 'rgba(214, 134, 158, 0.34)'
 };
@@ -1267,6 +1282,11 @@ class AstrolabePlugin extends Plugin {
     } else {
       this.data.toolbarItems = this.data.toolbarItems.filter(id => TOOLBAR_TOOL_MAP.has(id));
     }
+    if (!Array.isArray(this.data.shorthands)) {
+      this.data.shorthands = DEFAULT_SHORTHANDS.map(s => Object.assign({}, s));
+    }
+    this._lastSpaceAt = 0;
+    this._expandingShorthand = false;
     this.popoverEl = null;
     this.barEl = null;
     this.contextBtnEl = null;
@@ -1400,7 +1420,8 @@ class AstrolabePlugin extends Plugin {
       this.positionStudioBar();
       this.scheduleScan();
     }));
-    this.registerEvent(this.app.workspace.on('editor-change', () => {
+    this.registerEvent(this.app.workspace.on('editor-change', (editor) => {
+      this.tryExpandShorthand(editor);
       this.refreshContextChip();
       this.scheduleScan();
     }));
@@ -1412,8 +1433,11 @@ class AstrolabePlugin extends Plugin {
       this.scheduleScan();
     });
     this.registerDomEvent(document, 'keydown', (e) => {
+      if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        this._lastSpaceAt = Date.now();
+      }
       if (e.key === 'Escape' && this.popoverEl) this.closePopover();
-    });
+    }, true);
 
     this.registerDomEvent(document, 'mousedown', (e) => {
       if (!this.popoverEl) return;
@@ -1465,6 +1489,109 @@ class AstrolabePlugin extends Plugin {
       return this.lastMarkdownView;
     }
     return null;
+  }
+
+  // =========================================================================
+  // Callout Shorthands (e.g. type "!! " -> > [!important] Important)
+  // =========================================================================
+
+  isInsideCodeOrFrontmatter(editor, targetLine) {
+    let inFence = false;
+    let fenceChar = '';
+    let inFrontmatter = false;
+    for (let i = 0; i < targetLine; i++) {
+      const trimmed = editor.getLine(i).trim();
+      if (i === 0 && trimmed === '---') {
+        inFrontmatter = true;
+        continue;
+      }
+      if (inFrontmatter) {
+        if (trimmed === '---' || trimmed === '...') inFrontmatter = false;
+        continue;
+      }
+      const m = /^(`{3,}|~{3,})/.exec(trimmed);
+      if (m) {
+        if (!inFence) {
+          inFence = true;
+          fenceChar = m[1][0];
+        } else if (m[1][0] === fenceChar && trimmed === m[1]) {
+          inFence = false;
+          fenceChar = '';
+        }
+      }
+    }
+    return inFence || inFrontmatter;
+  }
+
+  tryExpandShorthand(editor) {
+    if (!editor || !this.data.enableShorthands || this._expandingShorthand) return;
+    // Only expand right after a genuine Space keystroke so Ctrl+Z undo never re-triggers
+    if (Date.now() - this._lastSpaceAt > 140) return;
+
+    const from = editor.getCursor('from');
+    const to = editor.getCursor('to');
+    if (from.line !== to.line || from.ch !== to.ch) return;
+
+    const line = editor.getLine(from.line);
+    if (from.ch !== line.length || !line.endsWith(' ')) return;
+
+    const candidate = line.slice(0, -1);
+    if (!candidate) return;
+
+    const list = Array.isArray(this.data.shorthands) ? this.data.shorthands : [];
+    const match = list.find(s => s && s.trigger === candidate);
+    if (!match) return;
+
+    if (this.isInsideCodeOrFrontmatter(editor, from.line)) return;
+
+    this._expandingShorthand = true;
+    this._lastSpaceAt = 0;
+    try {
+      const rangeFrom = { line: from.line, ch: 0 };
+      const rangeTo = { line: from.line, ch: line.length };
+
+      if (match.type === 'case') {
+        const block = [
+          '```astrolabe-case',
+          `title: ${match.title || 'Clinical Case'}`,
+          'widths: 50, 50',
+          '---',
+          'Click here to write the case scenario or summary.',
+          '---',
+          '| Key Points | Analysis / Notes |',
+          '| --- | --- |',
+          '|   |   |',
+          '```',
+          ''
+        ].join('\n');
+        editor.replaceRange(block, rangeFrom, rangeTo);
+        editor.setCursor({ line: from.line + 10, ch: 0 });
+      } else if (match.type === 'table') {
+        const block = [
+          '```astrolabe-table',
+          `title: ${match.title || 'Comparison Table'}`,
+          'header: top',
+          'stripe: true',
+          'widths: 50, 50',
+          '---',
+          '| Column 1 | Column 2 |',
+          '| --- | --- |',
+          '|   |   |',
+          '|   |   |',
+          '```',
+          ''
+        ].join('\n');
+        editor.replaceRange(block, rangeFrom, rangeTo);
+        editor.setCursor({ line: from.line + 11, ch: 0 });
+      } else {
+        const calloutMeta = CALLOUT_TYPES.find(c => c.id === match.type);
+        const title = match.title || (calloutMeta ? calloutMeta.label : match.type);
+        editor.replaceRange(`> [!${match.type}] ${title}\n> `, rangeFrom, rangeTo);
+        editor.setCursor({ line: from.line + 1, ch: 2 });
+      }
+    } finally {
+      window.setTimeout(() => { this._expandingShorthand = false; }, 25);
+    }
   }
 
   // =========================================================================
@@ -3249,6 +3376,87 @@ class AstrolabeSettingTab extends PluginSettingTab {
           );
       }
     }
+
+    // Callout Shorthands
+    containerEl.createEl('h2', { text: 'Callout Shorthands' });
+
+    new Setting(containerEl)
+      .setName('Enable callout shorthands')
+      .setDesc('Type a trigger at the start of a line followed by Space (e.g. "!! ") to expand into a callout. Press Ctrl+Z to undo.')
+      .addToggle(t => t
+        .setValue(this.plugin.data.enableShorthands !== false)
+        .onChange(async (val) => {
+          this.plugin.data.enableShorthands = val;
+          await this.plugin.saveData(this.plugin.data);
+        })
+      )
+      .addButton(btn => btn
+        .setButtonText('Reset defaults')
+        .onClick(async () => {
+          this.plugin.data.shorthands = DEFAULT_SHORTHANDS.map(s => Object.assign({}, s));
+          await this.plugin.saveData(this.plugin.data);
+          this.display();
+        })
+      );
+
+    const shList = Array.isArray(this.plugin.data.shorthands) ? this.plugin.data.shorthands : [];
+    shList.forEach((sh, idx) => {
+      const targetLabel = sh.type === 'case' ? 'Interactive Case' : sh.type === 'table' ? 'Interactive Table' : `[!${sh.type}]`;
+      new Setting(containerEl)
+        .setName(`${sh.trigger}  →  ${targetLabel}`)
+        .setDesc(`Default title: ${sh.title || '(none)'}`)
+        .addButton(btn => btn
+          .setButtonText('Remove')
+          .onClick(async () => {
+            this.plugin.data.shorthands.splice(idx, 1);
+            await this.plugin.saveData(this.plugin.data);
+            this.display();
+          })
+        );
+    });
+
+    // Add Custom Shorthand Row
+    const draft = { trigger: '', type: 'important', title: '' };
+    const addRow = new Setting(containerEl)
+      .setName('Add custom shorthand')
+      .setDesc('Enter a short trigger (e.g. "!!" or "rx:") and pick a callout or interactive block.');
+
+    addRow.addText(txt => txt
+      .setPlaceholder('Trigger (e.g. rx:)')
+      .onChange(val => { draft.trigger = val.trim(); })
+    );
+
+    addRow.addDropdown(dd => {
+      for (const c of CALLOUT_TYPES) dd.addOption(c.id, `[!${c.id}] ${c.label}`);
+      dd.addOption('case', 'Interactive Case');
+      dd.addOption('table', 'Interactive Table');
+      dd.setValue(draft.type);
+      dd.onChange(val => { draft.type = val; });
+    });
+
+    addRow.addText(txt => txt
+      .setPlaceholder('Title (optional)')
+      .onChange(val => { draft.title = val.trim(); })
+    );
+
+    addRow.addButton(btn => btn
+      .setButtonText('Add')
+      .setCta()
+      .onClick(async () => {
+        if (!draft.trigger || /\s/.test(draft.trigger)) {
+          new Notice('Enter a trigger with no spaces (e.g. "!!" or "ex:").');
+          return;
+        }
+        const existingIdx = this.plugin.data.shorthands.findIndex(s => s.trigger === draft.trigger);
+        const calloutMeta = CALLOUT_TYPES.find(c => c.id === draft.type);
+        const defaultTitle = draft.title || (draft.type === 'case' ? 'Clinical Case' : draft.type === 'table' ? 'Comparison Table' : (calloutMeta ? calloutMeta.label : draft.type));
+        const entry = { trigger: draft.trigger, type: draft.type, title: defaultTitle };
+        if (existingIdx >= 0) this.plugin.data.shorthands[existingIdx] = entry;
+        else this.plugin.data.shorthands.push(entry);
+        await this.plugin.saveData(this.plugin.data);
+        this.display();
+      })
+    );
   }
 }
 

@@ -946,6 +946,85 @@
   color: var(--text-error, #d44c47);
 }
 
+/* ==========================================================================
+   Compact Simple-Box [!example] Callout (Dashed Slate Hybrid)
+   ========================================================================== */
+
+.callout[data-callout="example"] {
+  padding: 0 !important;
+  border: 1px dashed var(--aster-edge, var(--background-modifier-border)) !important;
+  border-radius: 9px !important;
+  background-color: var(--aster-bg, var(--background-primary)) !important;
+  box-shadow: none !important;
+  overflow: hidden;
+  font-size: 0.91em;
+}
+
+.markdown-source-view.mod-cm6 .cm-embed-block.cm-callout:hover > .callout[data-callout="example"] {
+  box-shadow: none !important;
+  border-color: var(--aster-slate, var(--text-muted)) !important;
+}
+
+.callout[data-callout="example"] > .callout-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px !important;
+  background-color: var(--aster-slate-bg, var(--background-secondary)) !important;
+  border-bottom: 1px dashed var(--aster-edge, var(--background-modifier-border));
+  color: var(--aster-slate, var(--text-muted)) !important;
+  font-family: var(--font-interface);
+  font-size: 10.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  line-height: 1.4;
+}
+
+.callout[data-callout="example"].is-collapsed > .callout-title {
+  border-bottom: 0;
+}
+
+.callout[data-callout="example"] > .callout-title .callout-icon {
+  width: 12px;
+  height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.callout[data-callout="example"] > .callout-title .callout-icon svg {
+  display: none !important;
+}
+
+.callout[data-callout="example"] > .callout-title .callout-icon::before {
+  content: "✦";
+  font-size: 11px;
+  line-height: 1;
+  color: var(--aster-slate, var(--text-muted));
+  opacity: 0.88;
+}
+
+.callout[data-callout="example"] > .callout-content {
+  padding: 7px 11px !important;
+  line-height: 1.52;
+  color: var(--aster-ink, var(--text-normal));
+}
+
+.callout[data-callout="example"] > .callout-content > :first-child {
+  margin-top: 0 !important;
+}
+
+.callout[data-callout="example"] > .callout-content > :last-child {
+  margin-bottom: 0 !important;
+}
+
+.markdown-source-view.mod-cm6 .cm-embed-block.cm-callout:has(> .callout[data-callout="example"]) > .aster-inline-trigger {
+  top: 4px;
+  padding: 2px 7px;
+  font-size: 10px;
+}
+
 /* Mobile / touch: keep interactive controls visible */
 .is-mobile .aster-inline-trigger,
 .is-mobile .aster-edge-add-row,

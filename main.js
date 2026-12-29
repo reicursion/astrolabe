@@ -3558,12 +3558,14 @@ const BOARD_TOOLS = [
 
 const BOARD_SWATCHES = [
   { id: 'auto',    label: 'Ink / Gray', hl: '#9b9691' },
+  { id: '#85837d', label: 'Gray',       hl: '#a3a09a' },
   { id: '#b56178', label: 'Rose',       hl: '#d47490' },
   { id: '#d44c47', label: 'Red',        hl: '#e55c57' },
   { id: '#e07b39', label: 'Orange',     hl: '#f28c42' },
   { id: '#e5a812', label: 'Yellow',     hl: '#e5a812' },
   { id: '#448361', label: 'Sage',       hl: '#5aa67c' },
   { id: '#5d87a4', label: 'Cobalt',     hl: '#6ca0c4' },
+  { id: '#2f4b7c', label: 'Navy Blue',  hl: '#4a6fa5' },
   { id: '#8a74b8', label: 'Plum',       hl: '#a088d1' }
 ];
 

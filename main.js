@@ -1539,7 +1539,8 @@ class AstrolabePlugin extends Plugin {
     if (!candidate) return;
 
     const list = Array.isArray(this.data.shorthands) ? this.data.shorthands : [];
-    const match = list.find(s => s && s.trigger === candidate);
+    const needle = candidate.toLowerCase();
+    const match = list.find(s => s && typeof s.trigger === 'string' && s.trigger.toLowerCase() === needle);
     if (!match) return;
 
     if (this.isInsideCodeOrFrontmatter(editor, from.line)) return;
@@ -3447,7 +3448,7 @@ class AstrolabeSettingTab extends PluginSettingTab {
           new Notice('Enter a trigger with no spaces (e.g. "!!" or "ex:").');
           return;
         }
-        const existingIdx = this.plugin.data.shorthands.findIndex(s => s.trigger === draft.trigger);
+        const existingIdx = this.plugin.data.shorthands.findIndex(s => s && s.trigger.toLowerCase() === draft.trigger.toLowerCase());
         const calloutMeta = CALLOUT_TYPES.find(c => c.id === draft.type);
         const defaultTitle = draft.title || (draft.type === 'case' ? 'Clinical Case' : draft.type === 'table' ? 'Comparison Table' : (calloutMeta ? calloutMeta.label : draft.type));
         const entry = { trigger: draft.trigger, type: draft.type, title: defaultTitle };

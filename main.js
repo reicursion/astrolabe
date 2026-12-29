@@ -6923,24 +6923,39 @@ class AstrolabePlugin extends Plugin {
       .sort((a, b) => a.localeCompare(b));
   }
 
-  async formatMarkdownWithAI(text) {
+  async formatMarkdownWithAI(text, onProgress) {
+    const emit = (pct, msg) => {
+      if (typeof onProgress === 'function') {
+        try { onProgress(pct, msg); } catch (_) {}
+      }
+    };
     const ai = this.data.aiPolish || DEFAULT_AI_POLISH;
     const provider = ai.provider || 'gemini';
     const apiKey = (ai.apiKey || '').trim();
-    const model = (ai.model || (provider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini')).trim();
+    const model = (ai.model || (provider === 'gemini' ? 'gemini-3.8-flash' : 'gpt-4o-mini')).trim();
     const baseUrl = (ai.baseUrl || 'https://api.openai.com/v1').trim().replace(/\/+$/, '');
+
+    emit(10, `Preparing ${text.split('\n').length} lines (${text.length.toLocaleString()} chars) for ${provider} · ${model}`);
 
     const isLocalOllama = provider === 'openai-compatible' && /^https?:\/\/(localhost|127\.0\.0\.1)\b/i.test(baseUrl);
     if (!apiKey && !isLocalOllama) {
+      emit(0, 'ERROR: Missing API key in Settings → Astrolabe → Optional AI Polish.');
       throw new Error('Add your API key in Settings → Astrolabe → Personal Style Learner to use AI Polish.');
     }
 
+    emit(22, 'Reading pinned reference notes for style examples…');
     const pinnedExcerpts = await this.readPinnedNoteExcerpts();
-    const systemPrompt = buildAiStyleSystemPrompt(this.data.styleLearner, pinnedExcerpts);
+    emit(30, pinnedExcerpts.length
+      ? `Loaded ${pinnedExcerpts.length} pinned example(s): ${pinnedExcerpts.map(e => e.name).join(', ')}`
+      : 'No pinned reference notes set — using learned style rules only.');
 
+    const systemPrompt = buildAiStyleSystemPrompt(this.data.styleLearner, pinnedExcerpts);
+    const t0 = Date.now();
     let output = '';
+
     if (provider === 'gemini') {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      emit(38, `POST generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`);
       const resp = await requestUrl({
         url,
         method: 'POST',
@@ -6955,8 +6970,11 @@ class AstrolabePlugin extends Plugin {
         }),
         throw: false
       });
+      const sec = ((Date.now() - t0) / 1000).toFixed(1);
+      emit(90, `HTTP ${resp.status} received in ${sec}s`);
       if (resp.status >= 400) {
         const msg = (resp.json && resp.json.error && resp.json.error.message) || `Gemini API error (${resp.status})`;
+        emit(0, `ERROR (${resp.status}): ${msg}`);
         throw new Error(msg);
       }
       const cands = resp.json && resp.json.candidates;
@@ -6966,6 +6984,7 @@ class AstrolabePlugin extends Plugin {
     } else {
       const headers = { 'Content-Type': 'application/json' };
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+      emit(38, `POST ${baseUrl}/chat/completions (model: ${model})`);
       const resp = await requestUrl({
         url: `${baseUrl}/chat/completions`,
         method: 'POST',
@@ -6980,19 +6999,28 @@ class AstrolabePlugin extends Plugin {
         }),
         throw: false
       });
+      const sec = ((Date.now() - t0) / 1000).toFixed(1);
+      emit(90, `HTTP ${resp.status} received in ${sec}s`);
       if (resp.status >= 400) {
         const msg = (resp.json && resp.json.error && resp.json.error.message) || `API error (${resp.status})`;
+        emit(0, `ERROR (${resp.status}): ${msg}`);
         throw new Error(msg);
       }
       const choices = resp.json && resp.json.choices;
       output = (choices && choices[0] && choices[0].message && choices[0].message.content) || '';
     }
 
+    emit(96, `Parsing output (${output.length.toLocaleString()} chars)…`);
     output = output.trim();
     // Unwrap accidental outer ```markdown ... ``` fence if model added one
     const fenced = /^```(?:markdown|md)?\r?\n([\s\S]*?)\r?\n```$/i.exec(output);
     if (fenced) output = fenced[1];
-    if (!output) throw new Error('AI returned an empty response.');
+    if (!output) {
+      emit(0, 'ERROR: Model returned an empty response.');
+      throw new Error('AI returned an empty response.');
+    }
+    const totalSec = ((Date.now() - t0) / 1000).toFixed(1);
+    emit(100, `Done! Formatted ${output.split('\n').length} lines in ${totalSec}s.`);
     return output;
   }
 
@@ -9268,6 +9296,11 @@ class AstrolabeFormatModal extends Modal {
     this.aiOutput = null;
     this.aiLoading = false;
     this.aiError = null;
+    this.aiProgress = 0;
+    this.aiStartMs = 0;
+    this.aiTimer = null;
+    this.showTerminal = false;
+    this.aiLogs = [];
   }
 
   onOpen() {
@@ -9278,7 +9311,40 @@ class AstrolabeFormatModal extends Modal {
   }
 
   onClose() {
+    this.stopProgressTimer();
     this.contentEl.empty();
+  }
+
+  stopProgressTimer() {
+    if (this.aiTimer) {
+      window.clearInterval(this.aiTimer);
+      this.aiTimer = null;
+    }
+  }
+
+  pushLog(msg) {
+    const now = new Date();
+    const ts = [now.getHours(), now.getMinutes(), now.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
+    this.aiLogs.push(`[${ts}] ${msg}`);
+    if (this.aiLogs.length > 80) this.aiLogs.shift();
+    if (this.termBodyEl) {
+      const line = this.termBodyEl.createDiv({ cls: 'aster-sm-term-line', text: `[${ts}] ${msg}` });
+      if (/ERROR/i.test(msg)) line.addClass('is-err');
+      else if (/Done!|HTTP 200/i.test(msg)) line.addClass('is-ok');
+      this.termBodyEl.scrollTop = this.termBodyEl.scrollHeight;
+    }
+  }
+
+  updateProgressDom() {
+    const pct = Math.max(0, Math.min(100, Math.round(this.aiProgress)));
+    if (this.progFillEl) this.progFillEl.style.width = `${pct}%`;
+    if (this.progPctEl) {
+      const elapsed = this.aiLoading && this.aiStartMs ? ` · ${((Date.now() - this.aiStartMs) / 1000).toFixed(1)}s` : '';
+      this.progPctEl.textContent = `${pct}%${elapsed}`;
+    }
+    if (this.runBtnEl && this.aiLoading) {
+      this.runBtnEl.textContent = `Polishing… ${pct}%`;
+    }
   }
 
   getActiveOutput() {
@@ -9409,25 +9475,94 @@ class AstrolabeFormatModal extends Modal {
       if (pinnedCount > 0) {
         info.createSpan({ cls: 'aster-sm-badge', text: `${Math.min(2, pinnedCount)} pinned example${pinnedCount === 1 ? '' : 's'}` });
       }
-      const runBtn = aiBar.createEl('button', {
+
+      const rightControls = aiBar.createDiv({ cls: 'aster-sm-aiactions' });
+
+      const termBtn = rightControls.createEl('button', {
+        type: 'button',
+        cls: 'aster-sm-mini-btn' + (this.showTerminal ? ' is-active' : ''),
+        text: '>_',
+        attr: { title: 'Toggle background activity log' }
+      });
+      termBtn.addEventListener('click', () => {
+        this.showTerminal = !this.showTerminal;
+        this.render();
+      });
+
+      const runBtn = rightControls.createEl('button', {
         type: 'button',
         cls: 'aster-sm-btn is-primary',
-        text: this.aiLoading ? 'Polishing…' : (this.aiOutput ? '✦ Re-run AI Polish' : '✦ Run AI Polish')
+        text: this.aiLoading ? `Polishing… ${Math.round(this.aiProgress)}%` : (this.aiOutput ? '✦ Re-run AI Polish' : '✦ Run AI Polish')
       });
+      this.runBtnEl = runBtn;
       runBtn.disabled = this.aiLoading;
       runBtn.addEventListener('click', async () => {
         this.aiLoading = true;
         this.aiError = null;
+        this.aiProgress = 6;
+        this.aiStartMs = Date.now();
+        this.stopProgressTimer();
+        this.pushLog(`Starting AI Polish (${aiCfg.provider} · ${aiCfg.model})…`);
         this.render();
+
+        this.aiTimer = window.setInterval(() => {
+          if (!this.aiLoading) return;
+          if (this.aiProgress < 91) {
+            const step = this.aiProgress < 50 ? 2.5 : this.aiProgress < 75 ? 1.4 : 0.6;
+            this.aiProgress = Math.min(91, this.aiProgress + step);
+          }
+          this.updateProgressDom();
+        }, 350);
+
         try {
-          this.aiOutput = await this.plugin.formatMarkdownWithAI(this.sourceText);
+          this.aiOutput = await this.plugin.formatMarkdownWithAI(this.sourceText, (pct, msg) => {
+            if (pct > this.aiProgress) this.aiProgress = pct;
+            if (msg) this.pushLog(msg);
+            this.updateProgressDom();
+          });
+          this.aiProgress = 100;
         } catch (err) {
           this.aiError = err && err.message ? err.message : String(err);
+          this.aiProgress = 0;
         } finally {
+          this.stopProgressTimer();
           this.aiLoading = false;
           this.render();
         }
       });
+
+      // Progress bar (visible while loading or right after completing)
+      this.progFillEl = null;
+      this.progPctEl = null;
+      if (this.aiLoading || this.aiProgress === 100) {
+        const progRow = contentEl.createDiv({ cls: 'aster-sm-prog-row' });
+        const track = progRow.createDiv({ cls: 'aster-sm-prog-track' });
+        this.progFillEl = track.createDiv({ cls: 'aster-sm-prog-fill' + (this.aiLoading ? ' is-anim' : '') });
+        this.progFillEl.style.width = `${Math.round(this.aiProgress)}%`;
+        this.progPctEl = progRow.createSpan({ cls: 'aster-sm-prog-pct' });
+        this.updateProgressDom();
+      }
+
+      // Collapsible Activity Terminal
+      this.termBodyEl = null;
+      if (this.showTerminal) {
+        const term = contentEl.createDiv({ cls: 'aster-sm-term' });
+        const tHead = term.createDiv({ cls: 'aster-sm-term-head' });
+        tHead.createSpan({ text: 'Background Activity Log' });
+        const clrBtn = tHead.createEl('button', { type: 'button', cls: 'aster-sm-term-clr', text: 'Clear' });
+        clrBtn.addEventListener('click', () => { this.aiLogs = []; this.render(); });
+        this.termBodyEl = term.createDiv({ cls: 'aster-sm-term-body' });
+        if (this.aiLogs.length === 0) {
+          this.termBodyEl.createDiv({ cls: 'aster-sm-term-empty', text: 'No activity yet — click "✦ Run AI Polish" to trace requests here.' });
+        } else {
+          for (const entry of this.aiLogs) {
+            const ln = this.termBodyEl.createDiv({ cls: 'aster-sm-term-line', text: entry });
+            if (/ERROR/i.test(entry)) ln.addClass('is-err');
+            else if (/Done!|HTTP 200/i.test(entry)) ln.addClass('is-ok');
+          }
+          this.termBodyEl.scrollTop = this.termBodyEl.scrollHeight;
+        }
+      }
 
       if (this.aiError) {
         const errBox = contentEl.createDiv({ cls: 'aster-sm-error', text: this.aiError });

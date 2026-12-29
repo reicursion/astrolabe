@@ -2549,10 +2549,101 @@ body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-ty
   justify-content: center;
 }
 
-.aster-sm-mini-btn:hover {
+.aster-sm-mini-btn:hover,
+.aster-sm-mini-btn.is-active {
   color: var(--aster-ink, var(--text-normal));
   border-color: var(--aster-love, var(--interactive-accent));
+  background: color-mix(in srgb, var(--aster-love, var(--interactive-accent)) 12%, transparent);
 }
+
+.aster-sm-aiactions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.aster-sm-prog-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.aster-sm-prog-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--aster-pale, var(--background-secondary));
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  overflow: hidden;
+}
+
+.aster-sm-prog-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--aster-love, var(--interactive-accent));
+  transition: width 260ms ease;
+}
+
+.aster-sm-prog-pct {
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--aster-dim, var(--text-muted));
+  min-width: 68px;
+  text-align: right;
+}
+
+.aster-sm-term {
+  border-radius: 10px;
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  background: color-mix(in srgb, var(--background-secondary) 88%, #000 12%);
+  overflow: hidden;
+}
+
+.aster-sm-term-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--aster-dim, var(--text-muted));
+  border-bottom: 1px solid var(--aster-edge, var(--background-modifier-border));
+}
+
+.aster-sm-term-clr {
+  border: none;
+  background: transparent;
+  color: var(--aster-dim, var(--text-muted));
+  font-size: 11px;
+  cursor: pointer;
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+
+.aster-sm-term-clr:hover {
+  color: var(--aster-ink, var(--text-normal));
+  background: var(--background-modifier-hover);
+}
+
+.aster-sm-term-body {
+  max-height: 120px;
+  overflow-y: auto;
+  padding: 7px 10px;
+  font-family: var(--font-monospace);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.aster-sm-term-line {
+  color: var(--aster-ink, var(--text-normal));
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.aster-sm-term-line.is-ok { color: #448361; }
+.aster-sm-term-line.is-err { color: #d44c47; }
+.aster-sm-term-empty { color: var(--aster-dim, var(--text-muted)); font-style: italic; }
 
 .aster-sm-error {
   padding: 8px 10px;

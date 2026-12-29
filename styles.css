@@ -32,7 +32,7 @@
 /* Reserve clean top breathing room on Markdown notes so the floating bar never covers title/Properties */
 body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-type="markdown"] .cm-scroller,
 body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-type="markdown"] .markdown-preview-view {
-  padding-top: 46px !important;
+  padding-top: 56px !important;
 }
 
 .aster-studio-bar.is-glass {

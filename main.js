@@ -4800,8 +4800,9 @@ class AstrolabePlugin extends Plugin {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'aster-studio-btn is-tool-icon';
-      b.setAttribute('aria-label', tool.desc || tool.label);
-      b.title = tool.desc || tool.label;
+      const tip = tool.desc ? `${tool.label} — ${tool.desc}` : tool.label;
+      b.setAttribute('aria-label', tip);
+      b.title = tip;
       guardButton(b);
 
       if (tool.id === 'text-color') {
@@ -4826,6 +4827,16 @@ class AstrolabePlugin extends Plugin {
         const iconWrap = document.createElement('span');
         iconWrap.className = 'aster-icon-slot';
         setIcon(iconWrap, tool.icon);
+        if (!iconWrap.querySelector('svg')) {
+          const altIcons = {
+            'columns-2': 'columns',
+            'workflow': 'git-branch',
+            'pencil-ruler': 'pen-tool',
+            'clipboard-list': 'list-checks',
+            'square-sigma': 'braces'
+          };
+          if (altIcons[tool.icon]) setIcon(iconWrap, altIcons[tool.icon]);
+        }
         if (!iconWrap.querySelector('svg')) {
           const fallbacks = {
             'superscript': 'x²',
@@ -4878,15 +4889,11 @@ class AstrolabePlugin extends Plugin {
       }
       prevGroup = tool.group;
 
-      if (tool.pillText) {
-        bar.appendChild(mkBtn(tool.pillText, '', (b) => this.runToolbarTool(tool.id, b), tool.desc));
-      } else {
-        const rightClick =
-          tool.id === 'text-color' ? () => this.applyTextColor(this.data.lastTextColor) :
-          tool.id === 'bg-color'   ? () => this.applyBgColor(this.data.lastBgColor) :
-          null;
-        bar.appendChild(mkIconBtn(tool, (b) => this.runToolbarTool(tool.id, b), rightClick));
-      }
+      const rightClick =
+        tool.id === 'text-color' ? () => this.applyTextColor(this.data.lastTextColor) :
+        tool.id === 'bg-color'   ? () => this.applyBgColor(this.data.lastBgColor) :
+        null;
+      bar.appendChild(mkIconBtn(tool, (b) => this.runToolbarTool(tool.id, b), rightClick));
     }
 
     if (enabledIds.length > 0) bar.appendChild(mkSep());

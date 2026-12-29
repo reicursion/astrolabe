@@ -2032,7 +2032,10 @@ body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-ty
   min-height: 160px;
   overflow: hidden;
   touch-action: none;
+  overscroll-behavior: contain;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   background-color: var(--aster-bg, var(--background-primary));
 }
 

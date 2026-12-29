@@ -2723,7 +2723,9 @@ class AstrolabeFlowWidget {
 
     const wrap = this.el.createDiv({ cls: 'aster-widget aster-flow-widget' + (this.readOnly ? ' is-readonly' : '') });
     if (!this.readOnly) {
-      ['pointerdown', 'mousedown', 'click'].forEach(t => wrap.addEventListener(t, (e) => e.stopPropagation()));
+      ['pointerdown', 'pointermove', 'mousedown', 'click', 'dblclick', 'contextmenu', 'touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(t =>
+      wrap.addEventListener(t, (e) => e.stopPropagation(), t.startsWith('touch') ? { passive: true } : false)
+    );
     }
     const card = wrap.createDiv({ cls: 'aster-flow-card' });
 
@@ -3702,7 +3704,8 @@ class AstrolabeBoardCore {
     });
     root.tabIndex = 0;
     if (!this.isTab) root.style.height = `${this.board.height}px`;
-    ['pointerdown', 'mousedown', 'click', 'dblclick', 'contextmenu'].forEach(t => root.addEventListener(t, (e) => e.stopPropagation()));
+    ['pointerdown', 'pointermove', 'mousedown', 'click', 'dblclick', 'contextmenu'].forEach(t => root.addEventListener(t, (e) => e.stopPropagation()));
+    ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(t => root.addEventListener(t, (e) => e.stopPropagation(), { passive: true }));
 
     if (!this.readOnly) this.buildToolbar();
 
@@ -3714,6 +3717,19 @@ class AstrolabeBoardCore {
     this.selG = svgEl('g', null, this.world);
     this.previewG = svgEl('g', null, this.world);
     this.htmlLayer = vp.createDiv({ cls: 'aster-board-html' });
+
+    // Prevent iPad / Obsidian Mobile sidebar swipe-open & page scroll while drawing or panning
+    const isInteractiveTouch = (t) => !!(t && t.closest && t.closest('input, textarea, select, button, [contenteditable="true"], .aster-board-text.is-editing'));
+    const guardBoardTouch = (e) => {
+      e.stopPropagation();
+      if (!this.readOnly && !isInteractiveTouch(e.target) && e.cancelable) {
+        e.preventDefault();
+      }
+    };
+    vp.addEventListener('touchstart', guardBoardTouch, { passive: false });
+    vp.addEventListener('touchmove', guardBoardTouch, { passive: false });
+    vp.addEventListener('touchend', (e) => e.stopPropagation(), { passive: true });
+    vp.addEventListener('touchcancel', (e) => e.stopPropagation(), { passive: true });
 
     if (!this.readOnly) {
       vp.addEventListener('pointerdown', (e) => this.onPointerDown(e));
@@ -4692,6 +4708,7 @@ class AstrolabeBoardCore {
   // ---- pointer handling ---------------------------------------------------
 
   onPointerDown(e) {
+    e.stopPropagation();
     this.root.focus({ preventScroll: true });
     if (e.pointerType === 'pen') this.penSeen = true;
     if (e.pointerType === 'touch') {
@@ -4699,11 +4716,18 @@ class AstrolabeBoardCore {
       if (this.touches.size >= 2) {
         this.cancelCurrent();
         this.beginGesture();
+        if (e.cancelable) e.preventDefault();
         return;
       }
-      if (this.penSeen) return; // palm rejection: with a pen active, single touches never draw
+      if (this.penSeen) {
+        if (e.cancelable) e.preventDefault();
+        return; // palm rejection: with a pen active, single touches never draw or swipe sidebars
+      }
     }
-    if (this.gesture) return;
+    if (this.gesture) {
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
     if (e.pointerType === 'mouse' && e.button > 1) return;
 
     let tool = this.tool;
@@ -4772,9 +4796,11 @@ class AstrolabeBoardCore {
   }
 
   onPointerMove(e) {
+    e.stopPropagation();
     if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) {
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (this.gesture) { this.updateGesture(); e.preventDefault(); return; }
+      if (this.gesture) { this.updateGesture(); if (e.cancelable) e.preventDefault(); return; }
+      if (this.penSeen) { if (e.cancelable) e.preventDefault(); return; }
     }
     const c = this.cur;
     if (!c || c.id !== e.pointerId) return;

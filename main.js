@@ -6868,6 +6868,61 @@ class AstrolabePlugin extends Plugin {
     return excerpts;
   }
 
+  async fetchAvailableAiModels() {
+    const ai = this.data.aiPolish || DEFAULT_AI_POLISH;
+    const provider = ai.provider || 'gemini';
+    const apiKey = (ai.apiKey || '').trim();
+    const baseUrl = (ai.baseUrl || 'https://api.openai.com/v1').trim().replace(/\/+$/, '');
+    const isLocalOllama = provider === 'openai-compatible' && /^https?:\/\/(localhost|127\.0\.0\.1)\b/i.test(baseUrl);
+
+    if (!apiKey && !isLocalOllama) {
+      throw new Error('Enter your API key first before fetching models.');
+    }
+
+    if (provider === 'gemini') {
+      const resp = await requestUrl({
+        url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',
+        method: 'GET',
+        headers: { 'x-goog-api-key': apiKey },
+        throw: false
+      });
+      if (resp.status >= 400) {
+        const msg = (resp.json && resp.json.error && resp.json.error.message) || `Gemini ListModels error (${resp.status})`;
+        throw new Error(msg);
+      }
+      const list = (resp.json && Array.isArray(resp.json.models)) ? resp.json.models : [];
+      const ids = list
+        .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+        .map(m => String(m.name || '').replace(/^models\//, ''))
+        .filter(id => id && !/(?:embedding|imagen|veo|tts|audio|live|aqa|robotics|computer-use)/i.test(id));
+      // Sort newest Gemini versions first (3.x -> 2.5 -> 2.0 -> others)
+      ids.sort((a, b) => {
+        const score = (s) => (/gemini-3/i.test(s) ? 300 : /gemini-2\.5/i.test(s) ? 250 : /gemini-2/i.test(s) ? 200 : 100) + (/flash/i.test(s) ? 10 : 0);
+        const diff = score(b) - score(a);
+        return diff !== 0 ? diff : a.localeCompare(b);
+      });
+      return ids;
+    }
+
+    const headers = {};
+    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+    const resp = await requestUrl({
+      url: `${baseUrl}/models`,
+      method: 'GET',
+      headers,
+      throw: false
+    });
+    if (resp.status >= 400) {
+      const msg = (resp.json && resp.json.error && resp.json.error.message) || `List models error (${resp.status})`;
+      throw new Error(msg);
+    }
+    const raw = (resp.json && (resp.json.data || resp.json.models)) || [];
+    return raw
+      .map(m => (typeof m === 'string' ? m : (m.id || m.name || '')))
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b));
+  }
+
   async formatMarkdownWithAI(text) {
     const ai = this.data.aiPolish || DEFAULT_AI_POLISH;
     const provider = ai.provider || 'gemini';
@@ -10144,7 +10199,8 @@ class AstrolabeSettingTab extends PluginSettingTab {
         .setValue(ai.provider || 'gemini')
         .onChange(async (val) => {
           ai.provider = val;
-          if (val === 'gemini' && (!ai.model || ai.model.startsWith('gpt-'))) ai.model = 'gemini-2.5-flash';
+          this._fetchedModels = null;
+          if (val === 'gemini' && (!ai.model || ai.model.startsWith('gpt-'))) ai.model = 'gemini-3.8-flash';
           if (val === 'openai-compatible' && (!ai.model || ai.model.startsWith('gemini-'))) ai.model = 'gpt-4o-mini';
           await this.plugin.saveData(this.plugin.data);
           this.display();
@@ -10164,18 +10220,6 @@ class AstrolabeSettingTab extends PluginSettingTab {
         });
       });
 
-    new Setting(containerEl)
-      .setName('Model name')
-      .setDesc(ai.provider === 'gemini' ? 'e.g. gemini-2.5-flash or gemini-2.5-pro' : 'e.g. gpt-4o-mini, claude-3-5-sonnet, llama3.1')
-      .addText(txt => txt
-        .setPlaceholder(ai.provider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini')
-        .setValue(ai.model || '')
-        .onChange(async (val) => {
-          ai.model = val.trim();
-          await this.plugin.saveData(this.plugin.data);
-        })
-      );
-
     if (ai.provider === 'openai-compatible') {
       new Setting(containerEl)
         .setName('Base URL')
@@ -10188,6 +10232,59 @@ class AstrolabeSettingTab extends PluginSettingTab {
             await this.plugin.saveData(this.plugin.data);
           })
         );
+    }
+
+    new Setting(containerEl)
+      .setName('Model name')
+      .setDesc(ai.provider === 'gemini' ? 'e.g. gemini-3.8-flash or gemini-2.5-flash — or click Fetch Models to pick from your account.' : 'e.g. gpt-4o-mini, claude-3-5-sonnet, llama3.1 — or click Fetch Models.')
+      .addText(txt => txt
+        .setPlaceholder(ai.provider === 'gemini' ? 'gemini-3.8-flash' : 'gpt-4o-mini')
+        .setValue(ai.model || '')
+        .onChange(async (val) => {
+          ai.model = val.trim();
+          await this.plugin.saveData(this.plugin.data);
+        })
+      )
+      .addButton(btn => btn
+        .setButtonText(this._fetchingModels ? 'Fetching…' : 'Fetch Models')
+        .setDisabled(!!this._fetchingModels)
+        .onClick(async () => {
+          this._fetchingModels = true;
+          this.display();
+          try {
+            const models = await this.plugin.fetchAvailableAiModels();
+            this._fetchedModels = models;
+            if (models.length === 0) {
+              new Notice('No compatible text models returned by this endpoint.');
+            } else {
+              if (!models.includes(ai.model)) {
+                ai.model = models[0];
+                await this.plugin.saveData(this.plugin.data);
+              }
+              new Notice(`Loaded ${models.length} available model${models.length === 1 ? '' : 's'}.`);
+            }
+          } catch (err) {
+            new Notice(err && err.message ? err.message : 'Failed to fetch models.');
+          } finally {
+            this._fetchingModels = false;
+            this.display();
+          }
+        })
+      );
+
+    if (Array.isArray(this._fetchedModels) && this._fetchedModels.length > 0) {
+      new Setting(containerEl)
+        .setName('Available models')
+        .setDesc(`Picked from your ${ai.provider === 'gemini' ? 'Gemini API' : 'OpenAI-compatible'} account (${this._fetchedModels.length} found).`)
+        .addDropdown(dd => {
+          for (const id of this._fetchedModels) dd.addOption(id, id);
+          if (ai.model && this._fetchedModels.includes(ai.model)) dd.setValue(ai.model);
+          dd.onChange(async (val) => {
+            ai.model = val;
+            await this.plugin.saveData(this.plugin.data);
+            this.display();
+          });
+        });
     }
   }
 }

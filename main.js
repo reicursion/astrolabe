@@ -1,7 +1,7 @@
 /* Astrolabe — Native Interactive Case & Table Widgets + Floating Toolbar */
 'use strict';
 
-const { Plugin, PluginSettingTab, Setting, MarkdownView, MarkdownRenderChild, MarkdownRenderer, Component, Menu, Notice, setIcon, requestUrl, TextFileView, normalizePath } = require('obsidian');
+const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, MarkdownRenderChild, MarkdownRenderer, Component, Menu, Notice, setIcon, requestUrl, TextFileView, normalizePath } = require('obsidian');
 
 const CALLOUT_TYPES = [
   { id: 'note',      label: 'Note',      color: '#6d83b0' },
@@ -96,6 +96,7 @@ const TOOLBAR_TOOLS = [
   { id: 'subscript',     group: 'format',    label: 'Subscript',        icon: 'subscript',     desc: 'Subscript (<sub>text</sub>)' },
   { id: 'inline-code',   group: 'format',    label: 'Inline Code',      icon: 'code',          desc: 'Inline code (`text`)' },
   { id: 'clear-format',  group: 'format',    label: 'Clear Formatting', icon: 'eraser',        desc: 'Strip bold, highlight, underline & color tags' },
+  { id: 'format-style',  group: 'format',    label: 'Format with My Style', icon: 'wand-sparkles', desc: 'Format note, selection, or pasted block to match your learned style' },
 
   // Colors & Highlights
   { id: 'text-color',    group: 'color',     label: 'Text Color',       icon: 'baseline',      desc: 'Apply or clear text color' },
@@ -120,7 +121,7 @@ const TOOLBAR_TOOL_MAP = new Map(TOOLBAR_TOOLS.map(t => [t.id, t]));
 
 const DEFAULT_TOOLBAR_ITEMS = [
   'callout', 'case', 'table', 'dsm', 'columns',
-  'bold', 'italic', 'underline', 'highlight',
+  'bold', 'italic', 'underline', 'highlight', 'format-style',
   'text-color', 'bg-color',
   'checklist', 'inline-math'
 ];
@@ -144,7 +145,7 @@ const TOOLBAR_PRESETS = [
       'bold', 'italic', 'underline', 'strikethrough', 'highlight', 'superscript', 'subscript', 'inline-code',
       'text-color', 'bg-color',
       'headings', 'bullet-list', 'numbered-list', 'checklist', 'blockquote',
-      'inline-math', 'math-block', 'align', 'wikilink', 'divider', 'clear-format'
+      'inline-math', 'math-block', 'align', 'wikilink', 'divider', 'clear-format', 'format-style'
     ]
   }
 ];
@@ -187,6 +188,30 @@ const DEFAULT_SHORTHANDS = [
   { trigger: 'board:', type: 'board',    title: 'Whiteboard' }
 ];
 
+const DEFAULT_STYLE_LEARNER = {
+  folder: 'SCHOOL',
+  pinnedNotes: [],
+  liveOnEnter: false,
+  lockedRules: {},
+  rules: {
+    convertArrows: true,
+    boldLeadIns: true,
+    normalizeSep: 'arrow',
+    fixBrokenEmphasis: true,
+    convertExampleCue: true,
+    convertImportantCue: false,
+    structureProseBlocks: true
+  },
+  stats: null
+};
+
+const DEFAULT_AI_POLISH = {
+  provider: 'gemini',
+  apiKey: '',
+  model: 'gemini-2.5-flash',
+  baseUrl: 'https://api.openai.com/v1'
+};
+
 const DEFAULT_SETTINGS = {
   showBar: true,
   toolbarStyle: 'glass',
@@ -197,7 +222,9 @@ const DEFAULT_SETTINGS = {
   dsmFolder: '',
   boardFolder: '',
   lastTextColor: '#b56178',
-  lastBgColor: 'rgba(214, 134, 158, 0.34)'
+  lastBgColor: 'rgba(214, 134, 158, 0.34)',
+  styleLearner: JSON.parse(JSON.stringify(DEFAULT_STYLE_LEARNER)),
+  aiPolish: Object.assign({}, DEFAULT_AI_POLISH)
 };
 
 function parseCalloutLine(line) {
@@ -5199,6 +5226,592 @@ class AstrolabeBoardView extends TextFileView {
 }
 
 // ===========================================================================
+// Personal Style Learner & Hybrid Formatter Engine (Pure, Safe, Offline-First)
+// ===========================================================================
+
+const STYLE_INLINE_PROTECT_RE = /(`[^`]+`|\$\$[^$]+\$\$|\$(?!\s)[^$\n]+?(?<!\s)\$|\[\[[^\]]+\]\]|\[[^\]]+\]\([^)]+\)|https?:\/\/[^\s)]+|<[^>]+>)/g;
+
+const STYLE_ABBREV_RE = /\b(?:e\.g|i\.e|vs|etc|dr|mr|mrs|ms|prof|sr|jr|st|fig|no|vol|ch|sec|pp|p|al|u\.s|u\.k|a\.m|p\.m|[A-Z])$/i;
+
+function normalizeStyleLearnerSettings(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    folder: typeof src.folder === 'string' ? src.folder : DEFAULT_STYLE_LEARNER.folder,
+    pinnedNotes: Array.isArray(src.pinnedNotes) ? src.pinnedNotes.filter(x => typeof x === 'string' && x.trim()) : [],
+    liveOnEnter: !!src.liveOnEnter,
+    lockedRules: src.lockedRules && typeof src.lockedRules === 'object' ? Object.assign({}, src.lockedRules) : {},
+    rules: Object.assign({}, DEFAULT_STYLE_LEARNER.rules, src.rules && typeof src.rules === 'object' ? src.rules : {}),
+    stats: src.stats && typeof src.stats === 'object' ? Object.assign({}, src.stats) : null
+  };
+}
+
+function normalizeAiPolishSettings(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return Object.assign({}, DEFAULT_AI_POLISH, src);
+}
+
+function transformSafeInline(line, fn) {
+  if (!line) return line;
+  const parts = line.split(STYLE_INLINE_PROTECT_RE);
+  for (let i = 0; i < parts.length; i += 2) {
+    if (parts[i]) parts[i] = fn(parts[i]);
+  }
+  return parts.join('');
+}
+
+function fixBrokenEmphasisInText(text) {
+  let out = text;
+  // Fix mismatched **word*** or ***word** -> **word**
+  out = out.replace(/(?<!\*)\*\*([^*\n]+?)\*\*\*(?!\*)/g, '**$1**');
+  out = out.replace(/(?<!\*)\*\*\*([^*\n]+?)\*\*(?!\*)/g, '**$1**');
+  // Fix accidental trailing single star on bold: **word* (followed by space/punctuation/end)
+  out = out.replace(/(?<!\*)\*\*([^*\n]{2,}?)\*(?=\s|[.,;:!?)\]]|$)/g, '**$1**');
+  return out;
+}
+
+function convertArrowsInText(text) {
+  return text
+    .replace(/<->/g, '↔')
+    .replace(/(?<![-<])->(?!>)/g, '→')
+    .replace(/(?<!<)<-(?![->])/g, '←');
+}
+
+function applyLeadInFormatting(content, rules) {
+  if (!content || !rules.boldLeadIns) return { text: content, changed: false };
+  const trimmed = content.trim();
+  // Skip if already starts with bold, italic, code, math, link, or checkbox
+  if (/^(?:\*\*|__|`|\[|https?:\/\/|\$|!)/.test(trimmed)) {
+    return { text: content, changed: false };
+  }
+
+  // Match "Term → desc", "Term -> desc", "Term — desc", "Term – desc", "Term - desc", or "Term: desc"
+  const m = /^([^:\n→←↔—–|`[\]]+?)\s*(→|->|—|–|\s-\s|:)\s+(.+)$/.exec(trimmed);
+  if (!m) return { text: content, changed: false };
+
+  const rawTerm = m[1].trim();
+  const rawSep = m[2].trim();
+  const desc = m[3].trim();
+  if (!rawTerm || !desc) return { text: content, changed: false };
+  // Guard: term should be concise (1–6 words, <= 48 chars) and not look like a full sentence
+  const words = rawTerm.split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words.length > 6 || rawTerm.length > 48) {
+    return { text: content, changed: false };
+  }
+  if (/[.?!]/.test(rawTerm) || /\*/.test(rawTerm)) {
+    return { text: content, changed: false };
+  }
+
+  let sep = rawSep;
+  if (rules.normalizeSep === 'arrow') {
+    sep = '→';
+  } else if (rules.normalizeSep === 'dash') {
+    sep = '-';
+  } else if (rawSep === '->' && rules.convertArrows) {
+    sep = '→';
+  }
+
+  const out = sep === ':' ? `**${rawTerm}:** ${desc}` : `**${rawTerm}** ${sep} ${desc}`;
+  return { text: out, changed: out !== trimmed };
+}
+
+function formatSingleLineInline(line, rules) {
+  const changes = [];
+  if (!line || !line.trim()) return { text: line, changes };
+  const trimmed = line.trim();
+  // Skip headings, blockquotes/callouts, tables, horizontal rules, fences
+  if (/^(?:#{1,6}\s|>|\||---+|\*\*\*+|___+|```|~~~)/.test(trimmed)) {
+    return { text: line, changes };
+  }
+
+  let out = line.replace(/[ \t]+$/, '');
+  if (out !== line) changes.push('whitespace');
+
+  if (rules.fixBrokenEmphasis) {
+    const fixed = transformSafeInline(out, fixBrokenEmphasisInText);
+    if (fixed !== out) {
+      out = fixed;
+      changes.push('emphasis');
+    }
+  }
+
+  if (rules.convertArrows) {
+    const arrowed = transformSafeInline(out, convertArrowsInText);
+    if (arrowed !== out) {
+      out = arrowed;
+      changes.push('arrows');
+    }
+  }
+
+  if (rules.boldLeadIns) {
+    const bm = /^(\s*(?:[-*+]|\d+\.)\s+)(.*)$/.exec(out);
+    if (bm) {
+      const lead = applyLeadInFormatting(bm[2], rules);
+      if (lead.changed) {
+        out = bm[1] + lead.text;
+        changes.push('lead-ins');
+      }
+    }
+  }
+
+  return { text: out, changes };
+}
+
+function splitSentencesSmart(text) {
+  if (!text) return [];
+  // Protect inline spans with placeholders so periods inside links/code/math don't split
+  const tokens = [];
+  const masked = text.replace(STYLE_INLINE_PROTECT_RE, (m) => {
+    const id = `__ASTRO_TOK_${tokens.length}__`;
+    tokens.push(m);
+    return id;
+  });
+
+  const sentences = [];
+  let start = 0;
+  for (let i = 0; i < masked.length; i++) {
+    const ch = masked[i];
+    if (ch !== '.' && ch !== '?' && ch !== '!') continue;
+    // Skip decimals like 3.5 or ellipsis ...
+    if (ch === '.' && (/\d/.test(masked[i - 1] || '') && /\d/.test(masked[i + 1] || ''))) continue;
+    if (ch === '.' && masked[i + 1] === '.') continue;
+    // Must be followed by whitespace + uppercase/quote/bullet/asterisk/token
+    const rest = masked.slice(i + 1);
+    const spaceMatch = /^\s+([A-Z"'(★*]|__ASTRO_TOK_)/.exec(rest);
+    if (!spaceMatch) continue;
+    // Skip abbreviations like e.g., i.e., Dr., vs., et al., Fig.
+    if (ch === '.') {
+      const before = masked.slice(start, i);
+      if (STYLE_ABBREV_RE.test(before)) continue;
+    }
+    const piece = masked.slice(start, i + 1).trim();
+    if (piece) sentences.push(piece);
+    start = i + 1;
+  }
+  const tail = masked.slice(start).trim();
+  if (tail) sentences.push(tail);
+
+  return sentences.map(s => s.replace(/__ASTRO_TOK_(\d+)__/g, (_, idx) => tokens[Number(idx)] || ''));
+}
+
+function isPlainProseLine(line) {
+  const t = line.trim();
+  if (!t) return false;
+  if (/^(?:#{1,6}\s|>|\||[-*+]\s|\d+\.\s|---+|\*\*\*+|___+|```|~~~|!\[\[|!\[|<[a-zA-Z/])/.test(t)) return false;
+  return true;
+}
+
+function isShortHeadingCandidate(line) {
+  const t = line.trim();
+  if (!t || t.length > 64) return false;
+  if (/[.?!:;→←—–]$/.test(t)) return false;
+  if (/^\s*[-*+\d]/.test(t)) return false;
+  if (/(?:→|->|—|–|:|\s-\s)/.test(t)) return false;
+  const words = t.split(/\s+/).filter(Boolean);
+  if (words.length < 1 || words.length > 8) return false;
+  return /^[A-Z0-9*]/.test(t);
+}
+
+function extractExampleCue(text) {
+  const m = /^(?:[-*+]\s+)?(?:for\s+example[,:]?|e\.g\.[,:]?|example\s*[:.-]|ex\.\s*|ex:\s*)\s*(.+)$/i.exec(text.trim());
+  if (!m || !m[1].trim()) return null;
+  let body = m[1].trim();
+  body = body.charAt(0).toUpperCase() + body.slice(1);
+  return body;
+}
+
+function extractImportantCue(text) {
+  const m = /^(?:!!\s+|important\s*[:!-]\s*|key\s+takeaway\s*[:!-]\s*)(.+)$/i.exec(text.trim());
+  if (!m || !m[1].trim()) return null;
+  return m[1].trim();
+}
+
+function formatMarkdownLocal(text, rawRules) {
+  const rules = Object.assign({}, DEFAULT_STYLE_LEARNER.rules, rawRules || {});
+  const normalizedInput = String(text || '').replace(/\r\n/g, '\n');
+  const lines = normalizedInput.split('\n');
+  const out = [];
+  const counts = {
+    arrows: 0,
+    leadIns: 0,
+    emphasis: 0,
+    examples: 0,
+    important: 0,
+    structured: 0,
+    whitespace: 0
+  };
+
+  let inFrontmatter = false;
+  let inFence = false;
+  let fenceChar = '';
+  let inMathBlock = false;
+
+  const formatSentenceItem = (sentence, targetOut) => {
+    let s = sentence.trim();
+    if (!s) return;
+    if (rules.fixBrokenEmphasis) {
+      const f = transformSafeInline(s, fixBrokenEmphasisInText);
+      if (f !== s) { s = f; counts.emphasis++; }
+    }
+    if (rules.convertArrows) {
+      const a = transformSafeInline(s, convertArrowsInText);
+      if (a !== s) { s = a; counts.arrows++; }
+    }
+    if (rules.convertExampleCue) {
+      const exBody = extractExampleCue(s);
+      if (exBody) {
+        targetOut.push('> [!example] Example');
+        targetOut.push(`> ${exBody}`);
+        counts.examples++;
+        return;
+      }
+    }
+    if (rules.convertImportantCue) {
+      const impBody = extractImportantCue(s);
+      if (impBody) {
+        targetOut.push('> [!important] Important');
+        targetOut.push(`> ${impBody}`);
+        counts.important++;
+        return;
+      }
+    }
+    if (rules.boldLeadIns) {
+      const lead = applyLeadInFormatting(s, rules);
+      if (lead.changed) {
+        s = lead.text;
+        counts.leadIns++;
+      }
+    }
+    targetOut.push(`- ${s}`);
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    // 1. YAML Frontmatter (safe zone)
+    if (i === 0 && trimmed === '---') {
+      inFrontmatter = true;
+      out.push(line);
+      i++;
+      continue;
+    }
+    if (inFrontmatter) {
+      out.push(line);
+      if (trimmed === '---' || trimmed === '...') inFrontmatter = false;
+      i++;
+      continue;
+    }
+
+    // 2. Fenced code blocks including astrolabe-* / dsm (safe zone)
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch) {
+      if (!inFence) {
+        inFence = true;
+        fenceChar = fenceMatch[1][0];
+      } else if (fenceMatch[1][0] === fenceChar && trimmed === fenceMatch[1]) {
+        inFence = false;
+        fenceChar = '';
+      }
+      out.push(line);
+      i++;
+      continue;
+    }
+    if (inFence) {
+      out.push(line);
+      i++;
+      continue;
+    }
+
+    // 3. Multi-line $$ math block (safe zone)
+    if (trimmed === '$$') {
+      inMathBlock = !inMathBlock;
+      out.push(line);
+      i++;
+      continue;
+    }
+    if (inMathBlock) {
+      out.push(line);
+      i++;
+      continue;
+    }
+
+    // 4. Standalone example / important cues
+    if (rules.convertExampleCue && !trimmed.startsWith('>')) {
+      const exBody = extractExampleCue(trimmed);
+      if (exBody) {
+        let cleaned = exBody;
+        if (rules.fixBrokenEmphasis) cleaned = transformSafeInline(cleaned, fixBrokenEmphasisInText);
+        if (rules.convertArrows) cleaned = transformSafeInline(cleaned, convertArrowsInText);
+        out.push('> [!example] Example');
+        out.push(`> ${cleaned}`);
+        counts.examples++;
+        i++;
+        continue;
+      }
+    }
+    if (rules.convertImportantCue && !trimmed.startsWith('>')) {
+      const impBody = extractImportantCue(trimmed);
+      if (impBody) {
+        let cleaned = impBody;
+        if (rules.fixBrokenEmphasis) cleaned = transformSafeInline(cleaned, fixBrokenEmphasisInText);
+        if (rules.convertArrows) cleaned = transformSafeInline(cleaned, convertArrowsInText);
+        out.push('> [!important] Important');
+        out.push(`> ${cleaned}`);
+        counts.important++;
+        i++;
+        continue;
+      }
+    }
+
+    // 5. Raw prose block structuring (converts pasted paragraphs / raw notes into your bullet outline)
+    if (rules.structureProseBlocks && isPlainProseLine(line)) {
+      const blockLines = [];
+      let j = i;
+      while (j < lines.length && isPlainProseLine(lines[j])) {
+        // Stop collecting if this line is a standalone example/important cue after line 0
+        if (j > i && ((rules.convertExampleCue && extractExampleCue(lines[j].trim())) || (rules.convertImportantCue && extractImportantCue(lines[j].trim())))) {
+          break;
+        }
+        blockLines.push(lines[j].trim());
+        j++;
+      }
+
+      const firstLine = blockLines[0];
+      const joinedRest = blockLines.slice(1).join(' ');
+      const fullJoined = blockLines.join(' ');
+      const sentencesAll = splitSentencesSmart(fullJoined);
+
+      // Case A: Short title line followed by prose paragraph(s)
+      if (blockLines.length >= 2 && isShortHeadingCandidate(firstLine) && joinedRest.length > 40) {
+        out.push(`### ${firstLine.replace(/^\*\*|\*\*$/g, '')}`);
+        const bodySentences = splitSentencesSmart(joinedRest);
+        for (const s of bodySentences) formatSentenceItem(s, out);
+        counts.structured++;
+        i = j;
+        continue;
+      }
+
+      // Case B: Multi-line or multi-sentence raw paragraph -> bullet list
+      if (sentencesAll.length >= 2 || blockLines.length >= 2 || fullJoined.length >= 110) {
+        // If each line is already a distinct Term: desc or short point, process line-by-line; otherwise split sentences
+        const allLinesAreShortPoints = blockLines.length >= 2 && blockLines.every(l => l.length < 115 && splitSentencesSmart(l).length <= 1);
+        if (allLinesAreShortPoints) {
+          for (const l of blockLines) formatSentenceItem(l, out);
+        } else {
+          for (const s of sentencesAll) formatSentenceItem(s, out);
+        }
+        counts.structured++;
+        i = j;
+        continue;
+      }
+
+      // Case C: Single plain line with a clear "Term: desc" or "Term -> desc" or "Term - desc"
+      if (blockLines.length === 1) {
+        const probe = applyLeadInFormatting(
+          rules.convertArrows ? transformSafeInline(firstLine, convertArrowsInText) : firstLine,
+          Object.assign({}, rules, { boldLeadIns: true })
+        );
+        if (probe.changed) {
+          formatSentenceItem(firstLine, out);
+          counts.structured++;
+          i = j;
+          continue;
+        }
+      }
+    }
+
+    // 6. Standard line-by-line inline cleanup (bullets, headings, callouts, short single lines)
+    const res = formatSingleLineInline(line, rules);
+    out.push(res.text);
+    for (const c of res.changes) {
+      if (c === 'arrows') counts.arrows++;
+      else if (c === 'lead-ins') counts.leadIns++;
+      else if (c === 'emphasis') counts.emphasis++;
+      else if (c === 'whitespace') counts.whitespace++;
+    }
+    i++;
+  }
+
+  // Collapse 3+ consecutive blank lines into 2
+  const collapsed = [];
+  let blankRun = 0;
+  for (const ln of out) {
+    if (ln.trim() === '') {
+      blankRun++;
+      if (blankRun <= 2) collapsed.push('');
+      else counts.whitespace++;
+    } else {
+      blankRun = 0;
+      collapsed.push(ln);
+    }
+  }
+
+  const output = collapsed.join('\n');
+  const summary = [];
+  if (counts.structured) summary.push(`${counts.structured} block${counts.structured > 1 ? 's' : ''} structured`);
+  if (counts.arrows) summary.push(`${counts.arrows} arrow${counts.arrows > 1 ? 's' : ''}`);
+  if (counts.leadIns) summary.push(`${counts.leadIns} bold lead-in${counts.leadIns > 1 ? 's' : ''}`);
+  if (counts.emphasis) summary.push(`${counts.emphasis} emphasis fix${counts.emphasis > 1 ? 'es' : ''}`);
+  if (counts.examples) summary.push(`${counts.examples} example box${counts.examples > 1 ? 'es' : ''}`);
+  if (counts.important) summary.push(`${counts.important} important box${counts.important > 1 ? 'es' : ''}`);
+  if (counts.whitespace && summary.length === 0) summary.push('whitespace cleaned');
+
+  const changesCount = counts.structured + counts.arrows + counts.leadIns + counts.emphasis + counts.examples + counts.important + counts.whitespace;
+  return { output, changesCount, summary, counts };
+}
+
+function analyzeStyleFromTexts(entries) {
+  let unicodeArrows = 0;
+  let asciiArrows = 0;
+  let boldArrowLeads = 0;
+  let boldDashLeads = 0;
+  let boldColonLeads = 0;
+  let plainLeads = 0;
+  let boldCount = 0;
+  let boldItalicCount = 0;
+  let tabIndents = 0;
+  let spaceIndents = 0;
+  let brokenEmphasis = 0;
+  const calloutCounts = {};
+  let pinnedCount = 0;
+
+  for (const entry of entries) {
+    const w = entry.weight || 1;
+    if (entry.isPinned) pinnedCount++;
+    const lines = String(entry.content || '').replace(/\r\n/g, '\n').split('\n');
+    let inFm = false;
+    let inFence = false;
+    let fenceChar = '';
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (i === 0 && trimmed === '---') { inFm = true; continue; }
+      if (inFm) { if (trimmed === '---' || trimmed === '...') inFm = false; continue; }
+      const fm = /^(`{3,}|~{3,})/.exec(trimmed);
+      if (fm) {
+        if (!inFence) { inFence = true; fenceChar = fm[1][0]; }
+        else if (fm[1][0] === fenceChar && trimmed === fm[1]) { inFence = false; fenceChar = ''; }
+        continue;
+      }
+      if (inFence || !trimmed) continue;
+
+      // Indentation
+      if (/^\t+[-*+]/.test(line)) tabIndents += w;
+      else if (/^ {2,}[-*+]/.test(line)) spaceIndents += w;
+
+      // Callouts
+      const cm = /^>\s*\[!([a-zA-Z0-9_-]+)/.exec(trimmed);
+      if (cm) {
+        const type = cm[1].toLowerCase();
+        calloutCounts[type] = (calloutCounts[type] || 0) + w;
+      }
+
+      // Arrows
+      const uMatches = line.match(/[→←↔]/g);
+      if (uMatches) unicodeArrows += uMatches.length * w;
+      const aMatches = line.match(/(?<![-<])->(?!>)|(?<!<)<-(?![->])/g);
+      if (aMatches) asciiArrows += aMatches.length * w;
+
+      // Emphasis
+      const biMatches = line.match(/(?<!\*)\*\*\*[^*\n]+?\*\*\*(?!\*)/g);
+      if (biMatches) boldItalicCount += biMatches.length * w;
+      const bMatches = line.match(/(?<!\*)\*\*[^*\n]+?\*\*(?!\*)/g);
+      if (bMatches) boldCount += bMatches.length * w;
+      if (/(?<!\*)\*\*[^*\n]+?\*\*\*(?!\*)|(?<!\*)\*\*\*[^*\n]+?\*\*(?!\*)/.test(line)) {
+        brokenEmphasis += w;
+      }
+
+      // Bullet lead-ins
+      const bm = /^\s*[-*+]\s+(.*)$/.exec(line);
+      if (bm) {
+        const body = bm[1].trim();
+        if (/^\*\*[^*\n]+\*\*\s*→/.test(body)) boldArrowLeads += w;
+        else if (/^\*\*[^*\n]+\*\*\s*[-—–]\s/.test(body)) boldDashLeads += w;
+        else if (/^\*\*[^*\n]+\*\*:\s/.test(body) || /^\*\*[^*\n]+:\*\*\s/.test(body)) boldColonLeads += w;
+        else if (/^[^*\n]{2,40}\s*(?:→|->|\s-\s|:)\s+\S/.test(body)) plainLeads += w;
+      }
+    }
+  }
+
+  const totalArrows = unicodeArrows + asciiArrows;
+  const arrowRatio = totalArrows > 0 ? Math.round((unicodeArrows / totalArrows) * 100) : 100;
+
+  const totalBoldLeads = boldArrowLeads + boldDashLeads + boldColonLeads;
+  const totalLeads = totalBoldLeads + plainLeads;
+  const boldLeadRatio = totalLeads > 0 ? Math.round((totalBoldLeads / totalLeads) * 100) : 85;
+
+  let preferredSep = 'arrow';
+  if (boldDashLeads > boldArrowLeads * 1.4 && unicodeArrows < boldDashLeads) {
+    preferredSep = 'dash';
+  }
+
+  const topCallouts = Object.entries(calloutCounts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([type]) => type);
+
+  const recommendedRules = {
+    convertArrows: totalArrows === 0 ? true : unicodeArrows >= asciiArrows * 0.4,
+    boldLeadIns: totalLeads === 0 ? true : totalBoldLeads >= plainLeads * 0.35,
+    normalizeSep: preferredSep,
+    fixBrokenEmphasis: true,
+    convertExampleCue: topCallouts.includes('example') || Object.keys(calloutCounts).length === 0
+  };
+
+  const stats = {
+    filesScanned: entries.length,
+    pinnedCount,
+    scannedAt: new Date().toISOString(),
+    arrowRatio,
+    boldLeadRatio,
+    preferredSep,
+    topCallouts,
+    indentStyle: tabIndents >= spaceIndents ? 'tabs' : 'spaces',
+    usesBoldItalic: boldItalicCount > 0,
+    brokenEmphasisFound: brokenEmphasis
+  };
+
+  return { recommendedRules, stats };
+}
+
+function buildAiStyleSystemPrompt(styleLearner, pinnedExcerpts) {
+  const rules = styleLearner.rules || DEFAULT_STYLE_LEARNER.rules;
+  const stats = styleLearner.stats || {};
+  const sep = rules.normalizeSep === 'dash' ? '-' : '→';
+  const callouts = Array.isArray(stats.topCallouts) && stats.topCallouts.length
+    ? stats.topCallouts.map(c => `[!${c}]`).join(', ')
+    : '[!important], [!note], [!question], [!example], [!formula]';
+
+  const lines = [
+    'You are an Obsidian note formatter. Reformat the user\'s Markdown note or pasted text block to match their personal academic note-taking style.',
+    '',
+    'USER STYLE PROFILE:',
+    `- Use clean ${stats.indentStyle === 'spaces' ? 'space' : 'tab'}-indented bullet outlines under concise # / ## / ### headings.`,
+    rules.convertArrows ? '- Always use Unicode arrows (→, ←, ↔) instead of ASCII (->, <-).' : '- Keep arrow symbols as written.',
+    rules.boldLeadIns ? `- Bold key lead-in terms before explanations using: - **Term** ${sep} explanation` : '- Keep bullet lead-ins natural.',
+    stats.usesBoldItalic ? '- Use **bold** for key terms/names and ***bold-italic*** sparingly for core definitions or main takeaways.' : '- Use **bold** for key terms and concepts.',
+    `- Preferred Obsidian callouts: ${callouts}. Use compact > [!example] blocks for concrete examples and > [!important] for exam-critical takeaways.`,
+    rules.structureProseBlocks ? '- If given raw pasted paragraphs or walls of text, break them cleanly into structured headings, concise bullets, and bold lead-ins.' : '',
+    '',
+    'STRICT RULES:',
+    '1. Preserve ALL factual content, numbers, names, and meaning. Do NOT invent new facts.',
+    '2. Keep any YAML frontmatter, LaTeX math ($...$, $$...$$), wikilinks ([[...]]), and fenced code blocks (especially ```astrolabe-*``` or ```dsm```) completely intact.',
+    '3. Return ONLY the formatted Markdown. Do NOT wrap the entire response in a ```markdown code fence or add commentary.'
+  ].filter(Boolean);
+
+  if (Array.isArray(pinnedExcerpts) && pinnedExcerpts.length > 0) {
+    lines.push('', 'GOLD-STANDARD EXAMPLES OF THE USER\'S OWN NOTES (match this formatting rhythm):');
+    pinnedExcerpts.forEach((ex, idx) => {
+      lines.push(`--- Example ${idx + 1}: ${ex.name} ---`, ex.snippet, '--- End Example ---');
+    });
+  }
+
+  return lines.join('\n');
+}
+
+// ===========================================================================
 // Main Astrolabe Plugin
 // ===========================================================================
 
@@ -5208,6 +5821,8 @@ class AstrolabePlugin extends Plugin {
     this.lastMarkdownView = null;
     const saved = await this.loadData();
     this.data = Object.assign({}, DEFAULT_SETTINGS, saved || {});
+    this.data.styleLearner = normalizeStyleLearnerSettings(saved && saved.styleLearner);
+    this.data.aiPolish = normalizeAiPolishSettings(saved && saved.aiPolish);
     if (!Array.isArray(this.data.toolbarItems)) {
       this.data.toolbarItems = DEFAULT_TOOLBAR_ITEMS.slice();
     } else {
@@ -5250,8 +5865,19 @@ class AstrolabePlugin extends Plugin {
       this.data._formulaInitialized = true;
       this.saveData(this.data);
     }
+    if (!this.data._styleLearnerInitialized) {
+      if (!this.data.toolbarItems.includes('format-style')) {
+        const hlIdx = this.data.toolbarItems.indexOf('highlight');
+        if (hlIdx >= 0) this.data.toolbarItems.splice(hlIdx + 1, 0, 'format-style');
+        else this.data.toolbarItems.push('format-style');
+      }
+      this.data._styleLearnerInitialized = true;
+      this.saveData(this.data);
+    }
     this._lastSpaceAt = 0;
+    this._lastEnterAt = 0;
     this._expandingShorthand = false;
+    this._liveCleaning = false;
     this.popoverEl = null;
     this.barEl = null;
     this.contextBtnEl = null;
@@ -5376,6 +6002,18 @@ class AstrolabePlugin extends Plugin {
     });
 
     this.addCommand({
+      id: 'format-with-style',
+      name: 'Format note / selection with my style',
+      callback: () => this.openFormatStyleModal()
+    });
+
+    this.addCommand({
+      id: 'rescan-vault-style',
+      name: 'Rescan vault to update my style profile',
+      callback: () => this.analyzeVaultStyle(false)
+    });
+
+    this.addCommand({
       id: 'insert-flow',
       name: 'Insert flowchart (builder)',
       callback: () => this.openInsertFlowPopover()
@@ -5473,6 +6111,7 @@ class AstrolabePlugin extends Plugin {
     }));
     this.registerEvent(this.app.workspace.on('editor-change', (editor) => {
       this.tryExpandShorthand(editor);
+      this.tryLiveCleanOnEnter(editor);
       this.refreshContextChip();
       this.scheduleScan();
     }));
@@ -5486,6 +6125,9 @@ class AstrolabePlugin extends Plugin {
     this.registerDomEvent(document, 'keydown', (e) => {
       if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         this._lastSpaceAt = Date.now();
+      }
+      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        this._lastEnterAt = Date.now();
       }
       if (e.key === 'Escape' && this.popoverEl) this.closePopover();
     }, true);
@@ -5675,6 +6317,221 @@ class AstrolabePlugin extends Plugin {
   }
 
   // =========================================================================
+  // Personal Style Learner: Live Cleaner, Vault Analyzer & Optional AI Polish
+  // =========================================================================
+
+  tryLiveCleanOnEnter(editor) {
+    const sl = this.data.styleLearner;
+    if (!editor || !sl || !sl.liveOnEnter || this._liveCleaning || this._expandingShorthand) return;
+    // Only trigger immediately after a genuine Enter keystroke so Ctrl+Z undo never re-triggers
+    if (Date.now() - this._lastEnterAt > 180) return;
+
+    const cursor = editor.getCursor();
+    if (!cursor || cursor.line <= 0) return;
+    const prevLineIdx = cursor.line - 1;
+    if (this.isInsideCodeOrFrontmatter(editor, prevLineIdx)) return;
+
+    const prevLine = editor.getLine(prevLineIdx);
+    if (!prevLine || !prevLine.trim()) return;
+
+    const fastRules = Object.assign({}, sl.rules, {
+      structureProseBlocks: false,
+      convertExampleCue: false,
+      convertImportantCue: false
+    });
+    const res = formatSingleLineInline(prevLine, fastRules);
+    if (res.text === prevLine) return;
+
+    this._liveCleaning = true;
+    this._lastEnterAt = 0;
+    try {
+      editor.replaceRange(
+        res.text,
+        { line: prevLineIdx, ch: 0 },
+        { line: prevLineIdx, ch: prevLine.length }
+      );
+    } finally {
+      window.setTimeout(() => { this._liveCleaning = false; }, 35);
+    }
+  }
+
+  async analyzeVaultStyle(silent) {
+    const sl = this.data.styleLearner;
+    const folderPrefix = (sl.folder || '').trim().replace(/^\/+|\/+$/g, '');
+    const pinnedSet = new Set(Array.isArray(sl.pinnedNotes) ? sl.pinnedNotes : []);
+
+    const allMd = this.app.vault.getMarkdownFiles();
+    const candidates = allMd.filter(f => {
+      if (pinnedSet.has(f.path)) return true;
+      if (!folderPrefix) return true;
+      return f.path === folderPrefix || f.path.startsWith(folderPrefix + '/');
+    });
+
+    if (candidates.length === 0) {
+      if (!silent) new Notice(folderPrefix ? `No Markdown notes found in "${folderPrefix}".` : 'No Markdown notes found in vault.');
+      return null;
+    }
+
+    // Cap scan to 120 most recently modified notes + all pinned notes so it stays instant
+    candidates.sort((a, b) => {
+      const ap = pinnedSet.has(a.path) ? 1 : 0;
+      const bp = pinnedSet.has(b.path) ? 1 : 0;
+      if (ap !== bp) return bp - ap;
+      return (b.stat && b.stat.mtime || 0) - (a.stat && a.stat.mtime || 0);
+    });
+    const selected = candidates.slice(0, 120);
+
+    const entries = [];
+    for (const file of selected) {
+      try {
+        const content = await this.app.vault.cachedRead(file);
+        const isPinned = pinnedSet.has(file.path);
+        entries.push({ path: file.path, content, weight: isPinned ? 3 : 1, isPinned });
+      } catch (_) {}
+    }
+
+    const { recommendedRules, stats } = analyzeStyleFromTexts(entries);
+    const locked = sl.lockedRules || {};
+    for (const [key, val] of Object.entries(recommendedRules)) {
+      if (!locked[key]) sl.rules[key] = val;
+    }
+    sl.stats = stats;
+    await this.saveData(this.data);
+
+    if (!silent) {
+      new Notice(`Astrolabe learned your style from ${stats.filesScanned} notes${stats.pinnedCount ? ` (${stats.pinnedCount} pinned)` : ''}.`);
+    }
+    return stats;
+  }
+
+  async readPinnedNoteExcerpts() {
+    const sl = this.data.styleLearner;
+    const pinned = Array.isArray(sl.pinnedNotes) ? sl.pinnedNotes.slice(0, 2) : [];
+    const excerpts = [];
+    for (const path of pinned) {
+      const file = this.app.vault.getAbstractFileByPath(path);
+      if (!file || file.children) continue;
+      try {
+        let raw = await this.app.vault.cachedRead(file);
+        // Strip YAML frontmatter for cleaner few-shot examples
+        raw = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim();
+        if (raw) {
+          excerpts.push({
+            name: file.basename || path,
+            snippet: raw.slice(0, 900)
+          });
+        }
+      } catch (_) {}
+    }
+    return excerpts;
+  }
+
+  async formatMarkdownWithAI(text) {
+    const ai = this.data.aiPolish || DEFAULT_AI_POLISH;
+    const provider = ai.provider || 'gemini';
+    const apiKey = (ai.apiKey || '').trim();
+    const model = (ai.model || (provider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini')).trim();
+    const baseUrl = (ai.baseUrl || 'https://api.openai.com/v1').trim().replace(/\/+$/, '');
+
+    const isLocalOllama = provider === 'openai-compatible' && /^https?:\/\/(localhost|127\.0\.0\.1)\b/i.test(baseUrl);
+    if (!apiKey && !isLocalOllama) {
+      throw new Error('Add your API key in Settings → Astrolabe → Personal Style Learner to use AI Polish.');
+    }
+
+    const pinnedExcerpts = await this.readPinnedNoteExcerpts();
+    const systemPrompt = buildAiStyleSystemPrompt(this.data.styleLearner, pinnedExcerpts);
+
+    let output = '';
+    if (provider === 'gemini') {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const resp = await requestUrl({
+        url,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text }] }],
+          generationConfig: { temperature: 0.2 }
+        }),
+        throw: false
+      });
+      if (resp.status >= 400) {
+        const msg = (resp.json && resp.json.error && resp.json.error.message) || `Gemini API error (${resp.status})`;
+        throw new Error(msg);
+      }
+      const cands = resp.json && resp.json.candidates;
+      output = (cands && cands[0] && cands[0].content && cands[0].content.parts)
+        ? cands[0].content.parts.map(p => p.text || '').join('')
+        : '';
+    } else {
+      const headers = { 'Content-Type': 'application/json' };
+      if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+      const resp = await requestUrl({
+        url: `${baseUrl}/chat/completions`,
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model,
+          temperature: 0.2,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: text }
+          ]
+        }),
+        throw: false
+      });
+      if (resp.status >= 400) {
+        const msg = (resp.json && resp.json.error && resp.json.error.message) || `API error (${resp.status})`;
+        throw new Error(msg);
+      }
+      const choices = resp.json && resp.json.choices;
+      output = (choices && choices[0] && choices[0].message && choices[0].message.content) || '';
+    }
+
+    output = output.trim();
+    // Unwrap accidental outer ```markdown ... ``` fence if model added one
+    const fenced = /^```(?:markdown|md)?\r?\n([\s\S]*?)\r?\n```$/i.exec(output);
+    if (fenced) output = fenced[1];
+    if (!output) throw new Error('AI returned an empty response.');
+    return output;
+  }
+
+  openFormatStyleModal() {
+    const mv = this.getActiveMarkdownView();
+    if (!mv || !mv.editor) {
+      new Notice('Open a Markdown note to format with your style.');
+      return;
+    }
+    const editor = mv.editor;
+    const selection = editor.getSelection();
+    const isSelection = !!selection && selection.trim().length > 0;
+    const sourceText = isSelection ? selection : editor.getValue();
+    if (!sourceText.trim()) {
+      new Notice('Note is empty — nothing to format.');
+      return;
+    }
+
+    const modal = new AstrolabeFormatModal(this.app, this, {
+      isSelection,
+      sourceText,
+      onApply: (formatted) => {
+        if (isSelection) {
+          editor.replaceSelection(formatted);
+        } else {
+          const lastLine = editor.lineCount() - 1;
+          const lastCh = editor.getLine(lastLine).length;
+          editor.replaceRange(formatted, { line: 0, ch: 0 }, { line: lastLine, ch: lastCh });
+        }
+        new Notice(isSelection ? 'Formatted selection with your style (Ctrl+Z to undo).' : 'Formatted note with your style (Ctrl+Z to undo).');
+      }
+    });
+    modal.open();
+  }
+
+  // =========================================================================
   // Floating Toolbar — Customizable Editing + Astrolabe Block Pill Bar
   // =========================================================================
 
@@ -5757,7 +6614,8 @@ class AstrolabePlugin extends Plugin {
             'workflow': 'git-branch',
             'pencil-ruler': 'pen-tool',
             'clipboard-list': 'list-checks',
-            'square-sigma': 'braces'
+            'square-sigma': 'braces',
+            'wand-sparkles': 'wand-2'
           };
           if (altIcons[tool.icon]) setIcon(iconWrap, altIcons[tool.icon]);
         }
@@ -5767,7 +6625,8 @@ class AstrolabePlugin extends Plugin {
             'subscript': 'x₂',
             'math-block': '∑',
             'inline-math': 'fx',
-            'clear-format': 'Tx'
+            'clear-format': 'Tx',
+            'format-style': '✦'
           };
           iconWrap.textContent = fallbacks[tool.id] || tool.label.slice(0, 2);
           iconWrap.classList.add('is-text-glyph');
@@ -5950,6 +6809,7 @@ class AstrolabePlugin extends Plugin {
       case 'wikilink':      return this.toggleWrap('[[', ']]');
       case 'link':          return this.insertMarkdownLink();
       case 'clear-format':  return this.clearFormatting();
+      case 'format-style':  return this.openFormatStyleModal();
       case 'text-color':    return this.openTextColorPopover(anchorEl);
       case 'bg-color':      return this.openBgColorPopover(anchorEl);
       case 'headings':      return this.openHeadingsPopover(anchorEl);
@@ -7896,6 +8756,214 @@ class AstrolabePlugin extends Plugin {
 }
 
 // ===========================================================================
+// Before / After Style Formatter Preview Modal (Local Instant + AI Polish)
+// ===========================================================================
+
+class AstrolabeFormatModal extends Modal {
+  constructor(app, plugin, opts) {
+    super(app);
+    this.plugin = plugin;
+    this.isSelection = !!opts.isSelection;
+    this.sourceText = String(opts.sourceText || '').replace(/\r\n/g, '\n');
+    this.onApply = opts.onApply;
+    this.mode = 'local'; // 'local' | 'ai'
+    this.rules = Object.assign({}, plugin.data.styleLearner.rules);
+    this.aiOutput = null;
+    this.aiLoading = false;
+    this.aiError = null;
+  }
+
+  onOpen() {
+    const { contentEl, modalEl } = this;
+    modalEl.addClass('aster-style-modal');
+    contentEl.empty();
+    this.render();
+  }
+
+  onClose() {
+    this.contentEl.empty();
+  }
+
+  getActiveOutput() {
+    if (this.mode === 'ai') {
+      return this.aiOutput !== null ? this.aiOutput : this.sourceText;
+    }
+    return formatMarkdownLocal(this.sourceText, this.rules).output;
+  }
+
+  render() {
+    const { contentEl } = this;
+    contentEl.empty();
+
+    const localRes = formatMarkdownLocal(this.sourceText, this.rules);
+    const activeOutput = this.mode === 'ai'
+      ? (this.aiOutput !== null ? this.aiOutput : this.sourceText)
+      : localRes.output;
+    const hasChanges = activeOutput !== this.sourceText;
+
+    // Header
+    const head = contentEl.createDiv({ cls: 'aster-sm-head' });
+    const titleWrap = head.createDiv({ cls: 'aster-sm-title-wrap' });
+    titleWrap.createEl('h3', { text: this.isSelection ? 'Format Selection with My Style' : 'Format Note with My Style' });
+    const lineCount = this.sourceText.split('\n').length;
+    titleWrap.createSpan({
+      cls: 'aster-sm-badge',
+      text: `${this.isSelection ? 'Selection' : 'Full Note'} · ${lineCount} line${lineCount === 1 ? '' : 's'}`
+    });
+
+    // Mode Switcher
+    const modeSwitch = head.createDiv({ cls: 'aster-sm-modes' });
+    const localBtn = modeSwitch.createEl('button', {
+      type: 'button',
+      cls: 'aster-sm-mode-btn' + (this.mode === 'local' ? ' is-active' : ''),
+      text: 'Local Instant'
+    });
+    localBtn.addEventListener('click', () => {
+      this.mode = 'local';
+      this.render();
+    });
+    const aiBtn = modeSwitch.createEl('button', {
+      type: 'button',
+      cls: 'aster-sm-mode-btn' + (this.mode === 'ai' ? ' is-active' : ''),
+      text: '✦ AI Polish'
+    });
+    aiBtn.addEventListener('click', () => {
+      this.mode = 'ai';
+      this.render();
+    });
+
+    // Controls Strip (Rules for Local, or Run AI button for AI)
+    if (this.mode === 'local') {
+      const ruleBar = contentEl.createDiv({ cls: 'aster-sm-rules' });
+      const ruleDefs = [
+        { key: 'structureProseBlocks', label: 'Structure text blocks' },
+        { key: 'convertArrows',        label: '→ Arrows' },
+        { key: 'boldLeadIns',          label: '**Bold** lead-ins' },
+        { key: 'fixBrokenEmphasis',    label: 'Fix **…***' },
+        { key: 'convertExampleCue',    label: 'ex. → [!example]' },
+        { key: 'convertImportantCue',  label: '!! → [!important]' }
+      ];
+      for (const rd of ruleDefs) {
+        const pill = ruleBar.createEl('button', {
+          type: 'button',
+          cls: 'aster-sm-rule-pill' + (this.rules[rd.key] ? ' is-on' : ''),
+          text: rd.label
+        });
+        pill.addEventListener('click', () => {
+          this.rules[rd.key] = !this.rules[rd.key];
+          this.render();
+        });
+      }
+    } else {
+      const aiBar = contentEl.createDiv({ cls: 'aster-sm-aibar' });
+      const aiCfg = this.plugin.data.aiPolish || DEFAULT_AI_POLISH;
+      const info = aiBar.createDiv({ cls: 'aster-sm-aiinfo' });
+      const provLabel = aiCfg.provider === 'gemini' ? 'Gemini' : 'OpenAI-compatible';
+      const pinnedCount = (this.plugin.data.styleLearner.pinnedNotes || []).length;
+      info.createSpan({ text: `${provLabel} · ${aiCfg.model || 'default'}` });
+      if (pinnedCount > 0) {
+        info.createSpan({ cls: 'aster-sm-badge', text: `${Math.min(2, pinnedCount)} pinned example${pinnedCount === 1 ? '' : 's'}` });
+      }
+      const runBtn = aiBar.createEl('button', {
+        type: 'button',
+        cls: 'aster-sm-btn is-primary',
+        text: this.aiLoading ? 'Polishing…' : (this.aiOutput ? '✦ Re-run AI Polish' : '✦ Run AI Polish')
+      });
+      runBtn.disabled = this.aiLoading;
+      runBtn.addEventListener('click', async () => {
+        this.aiLoading = true;
+        this.aiError = null;
+        this.render();
+        try {
+          this.aiOutput = await this.plugin.formatMarkdownWithAI(this.sourceText);
+        } catch (err) {
+          this.aiError = err && err.message ? err.message : String(err);
+        } finally {
+          this.aiLoading = false;
+          this.render();
+        }
+      });
+
+      if (this.aiError) {
+        const errBox = contentEl.createDiv({ cls: 'aster-sm-error', text: this.aiError });
+        errBox.setAttribute('role', 'alert');
+      }
+    }
+
+    // Summary Strip
+    const sumBar = contentEl.createDiv({ cls: 'aster-sm-summary' });
+    if (this.mode === 'local') {
+      if (hasChanges) {
+        sumBar.createSpan({ cls: 'aster-sm-sum-pill is-ok', text: `${localRes.changesCount} improvement${localRes.changesCount === 1 ? '' : 's'}` });
+        for (const s of localRes.summary) {
+          sumBar.createSpan({ cls: 'aster-sm-sum-pill', text: s });
+        }
+      } else {
+        sumBar.createSpan({ cls: 'aster-sm-sum-pill', text: 'Already matches your style — no changes needed.' });
+      }
+    } else if (this.aiOutput !== null) {
+      sumBar.createSpan({ cls: 'aster-sm-sum-pill is-ok', text: hasChanges ? 'AI Polish ready — review below before applying' : 'AI returned identical text' });
+    } else if (!this.aiLoading) {
+      sumBar.createSpan({ cls: 'aster-sm-sum-pill', text: 'Click "Run AI Polish" to restructure with your pinned note examples.' });
+    }
+
+    // Side-by-Side Before / After Preview
+    const panes = contentEl.createDiv({ cls: 'aster-sm-panes' });
+
+    const beforePane = panes.createDiv({ cls: 'aster-sm-pane' });
+    beforePane.createDiv({ cls: 'aster-sm-pane-head', text: 'Before' });
+    const beforePre = beforePane.createDiv({ cls: 'aster-sm-code' });
+
+    const afterPane = panes.createDiv({ cls: 'aster-sm-pane' });
+    afterPane.createDiv({ cls: 'aster-sm-pane-head', text: this.mode === 'ai' ? 'After (✦ AI Polish)' : 'After (Local Instant)' });
+    const afterPre = afterPane.createDiv({ cls: 'aster-sm-code' });
+
+    const beforeLines = this.sourceText.split('\n');
+    const afterLines = activeOutput.split('\n');
+    const beforeSet = new Set(beforeLines);
+    const afterSet = new Set(afterLines);
+
+    beforeLines.forEach((ln, idx) => {
+      const row = beforePre.createDiv({ cls: 'aster-sm-line' + (!afterSet.has(ln) && hasChanges ? ' is-removed' : '') });
+      row.createSpan({ cls: 'aster-sm-ln', text: String(idx + 1) });
+      row.createSpan({ cls: 'aster-sm-txt', text: ln || ' ' });
+    });
+
+    afterLines.forEach((ln, idx) => {
+      const row = afterPre.createDiv({ cls: 'aster-sm-line' + (!beforeSet.has(ln) && hasChanges ? ' is-added' : '') });
+      row.createSpan({ cls: 'aster-sm-ln', text: String(idx + 1) });
+      row.createSpan({ cls: 'aster-sm-txt', text: ln || ' ' });
+    });
+
+    // Footer
+    const foot = contentEl.createDiv({ cls: 'aster-sm-foot' });
+    const liveLabel = foot.createEl('label', { cls: 'aster-sm-live-toggle' });
+    const liveCb = liveLabel.createEl('input', { type: 'checkbox' });
+    liveCb.checked = !!this.plugin.data.styleLearner.liveOnEnter;
+    liveCb.addEventListener('change', async () => {
+      this.plugin.data.styleLearner.liveOnEnter = liveCb.checked;
+      await this.plugin.saveData(this.plugin.data);
+    });
+    liveLabel.createSpan({ text: 'Live cleanup on Enter' });
+
+    const actions = foot.createDiv({ cls: 'aster-sm-actions' });
+    const cancelBtn = actions.createEl('button', { type: 'button', cls: 'aster-sm-btn', text: 'Cancel' });
+    cancelBtn.addEventListener('click', () => this.close());
+
+    const applyBtn = actions.createEl('button', {
+      type: 'button',
+      cls: 'aster-sm-btn is-primary',
+      text: this.isSelection ? 'Apply to Selection' : 'Apply to Note'
+    });
+    applyBtn.disabled = !hasChanges || this.aiLoading;
+    applyBtn.addEventListener('click', () => {
+      if (typeof this.onApply === 'function') this.onApply(activeOutput);
+      this.close();
+    });
+  }
+}
+
+// ===========================================================================
 // Astrolabe Settings Tab (Select & Reorder Toolbar Buttons Without Clutter)
 // ===========================================================================
 
@@ -8159,6 +9227,196 @@ class AstrolabeSettingTab extends PluginSettingTab {
           await this.plugin.saveData(this.plugin.data);
         })
       );
+
+    // Personal Style Learner & Optional AI Polish
+    const sl = this.plugin.data.styleLearner;
+    const ai = this.plugin.data.aiPolish;
+    containerEl.createEl('h2', { text: 'Personal Style Learner & AI Polish' });
+
+    new Setting(containerEl)
+      .setName('Learning folder')
+      .setDesc('Folder of notes Astrolabe learns your formatting habits from (leave blank to scan your entire vault).')
+      .addText(txt => txt
+        .setPlaceholder('e.g. SCHOOL')
+        .setValue(sl.folder || '')
+        .onChange(async (val) => {
+          sl.folder = val.trim();
+          await this.plugin.saveData(this.plugin.data);
+        })
+      )
+      .addButton(btn => btn
+        .setButtonText('Rescan My Style')
+        .setCta()
+        .onClick(async () => {
+          await this.plugin.analyzeVaultStyle(false);
+          this.display();
+        })
+      );
+
+    // Learned Stats Summary Card
+    if (sl.stats) {
+      const card = containerEl.createDiv({ cls: 'aster-style-stats' });
+      const s = sl.stats;
+      const calloutTxt = Array.isArray(s.topCallouts) && s.topCallouts.length
+        ? s.topCallouts.map(c => `[!${c}]`).join(', ')
+        : 'None detected yet';
+      card.createDiv({
+        cls: 'aster-style-stats-title',
+        text: `Learned from ${s.filesScanned} note${s.filesScanned === 1 ? '' : 's'}${s.pinnedCount ? ` (${s.pinnedCount} pinned 3×)` : ''}`
+      });
+      const pills = card.createDiv({ cls: 'aster-style-stats-pills' });
+      pills.createSpan({ cls: 'aster-sm-sum-pill', text: `Arrows: ${s.arrowRatio}% Unicode (→)` });
+      pills.createSpan({ cls: 'aster-sm-sum-pill', text: `Bold lead-ins: ${s.boldLeadRatio}%` });
+      pills.createSpan({ cls: 'aster-sm-sum-pill', text: `Indent: ${s.indentStyle}` });
+      pills.createSpan({ cls: 'aster-sm-sum-pill', text: `Top callouts: ${calloutTxt}` });
+    }
+
+    // Pinned Gold-Standard Reference Notes
+    const folderPrefix = (sl.folder || '').trim().replace(/^\/+|\/+$/g, '');
+    const mdFiles = this.app.vault.getMarkdownFiles()
+      .filter(f => !folderPrefix || f.path.startsWith(folderPrefix + '/'))
+      .sort((a, b) => a.path.localeCompare(b.path));
+    let selectedPin = mdFiles.length ? mdFiles[0].path : '';
+
+    const pinSetting = new Setting(containerEl)
+      .setName('Pinned reference notes')
+      .setDesc('Pin 2–3 favorite notes to weight 3× during local learning and use as few-shot examples in AI Polish.');
+    if (mdFiles.length > 0) {
+      pinSetting.addDropdown(dd => {
+        for (const f of mdFiles.slice(0, 200)) dd.addOption(f.path, f.path);
+        dd.setValue(selectedPin);
+        dd.onChange(val => { selectedPin = val; });
+      });
+      pinSetting.addButton(btn => btn
+        .setButtonText('Pin')
+        .onClick(async () => {
+          if (selectedPin && !sl.pinnedNotes.includes(selectedPin)) {
+            sl.pinnedNotes.push(selectedPin);
+            await this.plugin.saveData(this.plugin.data);
+            this.display();
+          }
+        })
+      );
+    }
+
+    if (sl.pinnedNotes.length > 0) {
+      const chips = containerEl.createDiv({ cls: 'aster-settings-order' });
+      chips.style.marginBottom = '12px';
+      sl.pinnedNotes.forEach((p, idx) => {
+        const chip = chips.createDiv({ cls: 'aster-order-chip' });
+        chip.createSpan({ text: p });
+        const rm = chip.createEl('button', { cls: 'aster-order-btn is-rm', text: '×', title: 'Unpin note' });
+        rm.type = 'button';
+        rm.addEventListener('click', async () => {
+          sl.pinnedNotes.splice(idx, 1);
+          await this.plugin.saveData(this.plugin.data);
+          this.display();
+        });
+      });
+    }
+
+    const addRuleToggle = (key, name, desc) => {
+      new Setting(containerEl)
+        .setName(name)
+        .setDesc(desc)
+        .addToggle(t => t
+          .setValue(!!sl.rules[key])
+          .onChange(async (val) => {
+            sl.rules[key] = val;
+            sl.lockedRules[key] = true;
+            await this.plugin.saveData(this.plugin.data);
+          })
+        );
+    };
+
+    new Setting(containerEl)
+      .setName('Live cleanup while typing (on Enter)')
+      .setDesc('Automatically clean arrows, bold lead-ins, and mismatched stars on the line you just finished. Undoable with Ctrl+Z.')
+      .addToggle(t => t
+        .setValue(!!sl.liveOnEnter)
+        .onChange(async (val) => {
+          sl.liveOnEnter = val;
+          await this.plugin.saveData(this.plugin.data);
+        })
+      );
+
+    addRuleToggle('structureProseBlocks', 'Structure pasted text blocks', 'Break raw pasted paragraphs into bullet outlines, headings, and bold lead-ins.');
+    addRuleToggle('convertArrows', 'Convert ASCII arrows (-> / <-)', 'Replace -> with →, <- with ←, and <-> with ↔ outside code/math.');
+    addRuleToggle('boldLeadIns', 'Bold bullet lead-in terms', 'Format "- Term → explanation" as "- **Term** → explanation".');
+    addRuleToggle('fixBrokenEmphasis', 'Fix mismatched bold/italic stars', 'Repair typos like **Term*** or ***Term** cleanly.');
+    addRuleToggle('convertExampleCue', 'Convert example cues to [!example]', 'Turn standalone "ex. ..." / "Example: ..." / "For example, ..." lines into compact [!example] boxes.');
+    addRuleToggle('convertImportantCue', 'Convert "!! ..." / "Important:" to [!important]', 'Turn standalone important cues into [!important] callouts.');
+
+    new Setting(containerEl)
+      .setName('Lead-in separator style')
+      .setDesc('Choose the separator used between bold lead-in terms and their explanations.')
+      .addDropdown(dd => dd
+        .addOption('arrow', 'Unicode Arrow (→)')
+        .addOption('dash', 'Dash (-)')
+        .addOption('keep', 'Keep original')
+        .setValue(sl.rules.normalizeSep || 'arrow')
+        .onChange(async (val) => {
+          sl.rules.normalizeSep = val;
+          sl.lockedRules.normalizeSep = true;
+          await this.plugin.saveData(this.plugin.data);
+        })
+      );
+
+    containerEl.createEl('h3', { text: 'Optional AI Polish' });
+    new Setting(containerEl)
+      .setName('AI provider')
+      .setDesc('Used ONLY when you click "✦ AI Polish" inside the Format Preview modal.')
+      .addDropdown(dd => dd
+        .addOption('gemini', 'Google Gemini API')
+        .addOption('openai-compatible', 'OpenAI-compatible (OpenAI, OpenRouter, Ollama)')
+        .setValue(ai.provider || 'gemini')
+        .onChange(async (val) => {
+          ai.provider = val;
+          if (val === 'gemini' && (!ai.model || ai.model.startsWith('gpt-'))) ai.model = 'gemini-2.5-flash';
+          if (val === 'openai-compatible' && (!ai.model || ai.model.startsWith('gemini-'))) ai.model = 'gpt-4o-mini';
+          await this.plugin.saveData(this.plugin.data);
+          this.display();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName('API key')
+      .setDesc('Stored locally in your vault plugin data.json. Leave blank if using local Ollama.')
+      .addText(txt => {
+        txt.inputEl.type = 'password';
+        txt.setPlaceholder(ai.provider === 'gemini' ? 'AIza...' : 'sk-...');
+        txt.setValue(ai.apiKey || '');
+        txt.onChange(async (val) => {
+          ai.apiKey = val.trim();
+          await this.plugin.saveData(this.plugin.data);
+        });
+      });
+
+    new Setting(containerEl)
+      .setName('Model name')
+      .setDesc(ai.provider === 'gemini' ? 'e.g. gemini-2.5-flash or gemini-2.5-pro' : 'e.g. gpt-4o-mini, claude-3-5-sonnet, llama3.1')
+      .addText(txt => txt
+        .setPlaceholder(ai.provider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini')
+        .setValue(ai.model || '')
+        .onChange(async (val) => {
+          ai.model = val.trim();
+          await this.plugin.saveData(this.plugin.data);
+        })
+      );
+
+    if (ai.provider === 'openai-compatible') {
+      new Setting(containerEl)
+        .setName('Base URL')
+        .setDesc('OpenAI-compatible endpoint (e.g. https://api.openai.com/v1, https://openrouter.ai/api/v1, or http://localhost:11434/v1).')
+        .addText(txt => txt
+          .setPlaceholder('https://api.openai.com/v1')
+          .setValue(ai.baseUrl || '')
+          .onChange(async (val) => {
+            ai.baseUrl = val.trim();
+            await this.plugin.saveData(this.plugin.data);
+          })
+        );
+    }
   }
 }
 

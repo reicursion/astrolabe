@@ -3557,13 +3557,17 @@ const BOARD_TOOLS = [
 ];
 
 const BOARD_SWATCHES = [
-  { id: 'auto',    label: 'Ink' },
-  { id: '#b56178', label: 'Rose' },
-  { id: '#5d87a4', label: 'Cobalt' },
-  { id: '#448361', label: 'Sage' },
-  { id: '#c79244', label: 'Amber' },
-  { id: '#8a74b8', label: 'Plum' }
+  { id: 'auto',    label: 'Ink / Gray', hl: '#9b9691' },
+  { id: '#b56178', label: 'Rose',       hl: '#d47490' },
+  { id: '#d44c47', label: 'Red',        hl: '#e55c57' },
+  { id: '#e07b39', label: 'Orange',     hl: '#f28c42' },
+  { id: '#e5a812', label: 'Yellow',     hl: '#e5a812' },
+  { id: '#448361', label: 'Sage',       hl: '#5aa67c' },
+  { id: '#5d87a4', label: 'Cobalt',     hl: '#6ca0c4' },
+  { id: '#8a74b8', label: 'Plum',       hl: '#a088d1' }
 ];
+
+const BOARD_SWATCH_MAP = new Map(BOARD_SWATCHES.map(s => [s.id, s]));
 
 const BOARD_SIZES = [2, 4, 8];
 
@@ -3584,7 +3588,13 @@ const BOARD_STAMPS = [
 ];
 
 function boardColor(c, kind) {
-  if (!c || c === 'auto') return kind === 'hl' ? '#e5a812' : 'var(--aster-ink, var(--text-normal))';
+  if (kind === 'hl') {
+    if (!c || c === 'auto') return '#9b9691';
+    if (c === '#c79244') return '#e5a812';
+    const sw = BOARD_SWATCH_MAP.get(c);
+    return (sw && sw.hl) || c;
+  }
+  if (!c || c === 'auto') return 'var(--aster-ink, var(--text-normal))';
   return c;
 }
 
@@ -3732,6 +3742,7 @@ class AstrolabeBoardCore {
     this.cur = null;
     this.touches = new Map();
     this.gesture = null;
+    this.activeMenu = null;
     this.penSeen = false;
     this.spaceDown = false;
     this.saveTimer = null;
@@ -3755,8 +3766,18 @@ class AstrolabeBoardCore {
     });
     root.tabIndex = 0;
     if (!this.isTab) root.style.height = `${this.board.height}px`;
-    ['pointerdown', 'pointermove', 'mousedown', 'click', 'dblclick', 'contextmenu'].forEach(t => root.addEventListener(t, (e) => e.stopPropagation()));
-    ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(t => root.addEventListener(t, (e) => e.stopPropagation(), { passive: true }));
+    ['pointerdown', 'pointermove', 'mousedown', 'click', 'dblclick', 'contextmenu'].forEach(t => root.addEventListener(t, (e) => {
+      if ((t === 'pointerdown' || t === 'mousedown') && this.activeMenu && !(e.target && e.target.closest && e.target.closest('.menu, .aster-board-btn'))) {
+        this.closeBoardMenu();
+      }
+      e.stopPropagation();
+    }));
+    ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(t => root.addEventListener(t, (e) => {
+      if (t === 'touchstart' && this.activeMenu && !(e.target && e.target.closest && e.target.closest('.menu, .aster-board-btn'))) {
+        this.closeBoardMenu();
+      }
+      e.stopPropagation();
+    }, { passive: true }));
 
     if (!this.readOnly) this.buildToolbar();
 
@@ -3851,7 +3872,8 @@ class AstrolabeBoardCore {
       b.type = 'button';
       b.title = `Stroke ${sz}`;
       const dot = b.createSpan({ cls: 'aster-board-size-dot' });
-      dot.style.width = dot.style.height = `${sz + 3}px`;
+      const d = sz <= 2 ? 5 : sz <= 4 ? 8 : 12;
+      dot.style.width = dot.style.height = `${d}px`;
       b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
       b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); this.setSize(sz); });
       this.sizeBtns.set(sz, b);
@@ -3887,6 +3909,26 @@ class AstrolabeBoardCore {
     };
   }
 
+  showBoardMenu(menu, anchor) {
+    this.closeBoardMenu();
+    this.activeMenu = menu;
+    if (typeof menu.onHide === 'function') {
+      menu.onHide(() => {
+        if (this.activeMenu === menu) this.activeMenu = null;
+      });
+    }
+    const r = anchor.getBoundingClientRect();
+    menu.showAtPosition({ x: r.left, y: r.bottom + 4 });
+  }
+
+  closeBoardMenu() {
+    if (!this.activeMenu) return false;
+    const m = this.activeMenu;
+    this.activeMenu = null;
+    try { m.hide(); } catch (_) {}
+    return true;
+  }
+
   openBgMenu(anchor) {
     const m = new Menu();
     const cur = this.board.bg || 'dot';
@@ -3898,8 +3940,7 @@ class AstrolabeBoardCore {
         this.markDirty();
       }));
     }
-    const r = anchor.getBoundingClientRect();
-    m.showAtPosition({ x: r.left, y: r.bottom + 4 });
+    this.showBoardMenu(m, anchor);
   }
 
   openStampsMenu(anchor) {
@@ -3907,8 +3948,7 @@ class AstrolabeBoardCore {
     for (const st of BOARD_STAMPS) {
       m.addItem(i => i.setTitle(st.label).setIcon(st.icon).onClick(() => this.insertStamp(st)));
     }
-    const r = anchor.getBoundingClientRect();
-    m.showAtPosition({ x: r.left, y: r.bottom + 4 });
+    this.showBoardMenu(m, anchor);
   }
 
   insertStamp(st) {
@@ -4027,12 +4067,9 @@ class AstrolabeBoardCore {
           addCard('```astrolabe-dsm\n' + serializeDsmBlock(cloned) + '\n```', 420);
         }));
       });
-      const r2 = anchor.getBoundingClientRect();
-      sub.showAtPosition({ x: r2.left, y: r2.bottom + 4 });
+      this.showBoardMenu(sub, anchor);
     }));
-
-    const r = anchor.getBoundingClientRect();
-    m.showAtPosition({ x: r.left, y: r.bottom + 4 });
+    this.showBoardMenu(m, anchor);
   }
 
   refreshToolbar() {
@@ -4082,8 +4119,7 @@ class AstrolabeBoardCore {
       this.markDirty();
     }));
     if (this.opts.extraMenu) this.opts.extraMenu(m);
-    const r = anchor.getBoundingClientRect();
-    m.showAtPosition({ x: r.left, y: r.bottom + 4 });
+    this.showBoardMenu(m, anchor);
   }
 
   setTool(t, silent) {
@@ -4796,6 +4832,10 @@ class AstrolabeBoardCore {
 
   onPointerDown(e) {
     e.stopPropagation();
+    if (this.closeBoardMenu()) {
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
     this.root.focus({ preventScroll: true });
     if (e.pointerType === 'pen') this.penSeen = true;
     if (e.pointerType === 'touch') {

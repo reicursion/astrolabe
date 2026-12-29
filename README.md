@@ -16,6 +16,11 @@ Designed to harmonize seamlessly with the [Aster](https://github.com/aster-theme
   - Click the sliders (`⚙`) button on the bar for instant live toggling, Glass/Solid style, Top/Bottom placement, and presets (`Academic Minimal`, `Astrolabe Only`, `Full Study Kit`), or open **Settings → Astrolabe** to toggle and reorder buttons.
   - Inline formatting buttons work in both standard Markdown notes and inside interactive Astrolabe table cells & case summaries.
   - Toggleable from the left ribbon `✦` icon or command palette (`Toggle Astrolabe floating toolbar`).
+- **Interactive Flowcharts & Diagrams** (`astrolabe-flow` / `flow:` / `/flow`)
+  - Drag-and-drop node editor with Aster-styled shapes (`Start/End`, `Process`, `Decision`, `I/O`, `Note`), drag-from-handle arrow creation (drop on empty space to spawn & connect a new step), double-click inline renaming, top-down / left-right auto-layout, and 1-click **Copy Mermaid**.
+- **Freeform Whiteboard for Math & Chemistry** (`astrolabe-board` / `.board` files / `board:` / `/board`)
+  - Works both **inline** inside notes (resizable height + fullscreen expand) and as **standalone `.board` files** in their own tab (which can also be embedded into notes and converted in 1 click).
+  - Supports **pressure-sensitive stylus pen + palm rejection** (two-finger pinch/pan, pen eraser button), highlighter, eraser, shapes, arrows, undo/redo, and **draggable Markdown text blocks** that render LaTeX (`$...$`) and chemistry (`$\ce{H2O}$`).
 - **Interactive DSM-5-TR Criteria Cards** (`astrolabe-dsm` / `dsm`)
   - Click-to-edit disorder title, ICD-10-CM code, duration pill, lettered criteria (`A–I`), checkable sub-symptoms (with `★` core symptom markers), and specifiers chips.
   - **Live Threshold Counter** tracks checked symptoms + required `★` core symptoms as you work through clinical vignettes (`5 / 5 met ✓`), with 1-click `↺ Reset checks`.

@@ -16,6 +16,12 @@ Designed to harmonize seamlessly with the [Aster](https://github.com/aster-theme
   - Click the sliders (`⚙`) button on the bar for instant live toggling, Glass/Solid style, Top/Bottom placement, and presets (`Academic Minimal`, `Astrolabe Only`, `Full Study Kit`), or open **Settings → Astrolabe** to toggle and reorder buttons.
   - Inline formatting buttons work in both standard Markdown notes and inside interactive Astrolabe table cells & case summaries.
   - Toggleable from the left ribbon `✦` icon or command palette (`Toggle Astrolabe floating toolbar`).
+- **Interactive DSM-5-TR Criteria Cards** (`astrolabe-dsm` / `dsm`)
+  - Click-to-edit disorder title, ICD-10-CM code, duration pill, lettered criteria (`A–I`), checkable sub-symptoms (with `★` core symptom markers), and specifiers chips.
+  - **Live Threshold Counter** tracks checked symptoms + required `★` core symptoms as you work through clinical vignettes (`5 / 5 met ✓`), with 1-click `↺ Reset checks`.
+  - **Study / Recall Mode** blurs criteria & symptoms right inside the card so you can click individual rows to reveal/test recall.
+  - **Paste & Auto-Parse** turns raw text copied from your DSM-5-TR PDF, eBook, or slides into a structured interactive card automatically.
+  - **Pull from Vault** searches your saved DSM cards across your vault (or an optional DSM folder in Settings) to drop a fresh copy into any case note in 1 click, plus **Live ICD-10-CM Code Lookup** via the public U.S. NLM Clinical Tables API.
 - **Callout Shorthands (Fast Typing)**
   - Type a short trigger at the start of a line followed by `Space` to expand immediately (`!! ` → `[!important]`, `?? ` → `[!question]`, `ex: ` → `[!example]`, `def: ` → `[!abstract] Definition`, `exam: ` → `[!exam]`, `tip: ` → `[!tip]`, `warn: ` → `[!warning]`, `note: ` → `[!note]`, `case: ` → interactive Case card, `tbl: ` → interactive Table).
   - Fully customizable in **Settings → Astrolabe** (add your own triggers, edit, remove, or toggle off). Undoable with a single `Ctrl+Z`.

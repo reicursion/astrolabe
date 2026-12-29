@@ -1,7 +1,7 @@
 /* Astrolabe — Native Interactive Case & Table Widgets + Floating Toolbar */
 'use strict';
 
-const { Plugin, PluginSettingTab, Setting, MarkdownView, MarkdownRenderChild, MarkdownRenderer, Component, Menu, Notice, setIcon } = require('obsidian');
+const { Plugin, PluginSettingTab, Setting, MarkdownView, MarkdownRenderChild, MarkdownRenderer, Component, Menu, Notice, setIcon, requestUrl } = require('obsidian');
 
 const CALLOUT_TYPES = [
   { id: 'note',      label: 'Note',      color: '#6d83b0' },
@@ -62,6 +62,7 @@ const CALLOUT_RE = /^(\s*>\s*)\[!([a-zA-Z0-9_-]+)(?:\|([^\]]*))?\]([+-])?(.*)$/;
 
 const CASE_SVG  = '<svg viewBox="0 0 24 24"><path d="M3 8h18v12H3zM9 8V5h6v3M3 13h18M12 12v2"/></svg>';
 const TABLE_SVG = '<svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M10 10v9"/></svg>';
+const DSM_SVG   = '<svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8M8 13h5M8 17h6"/></svg>';
 
 // ===========================================================================
 // Customizable Editing Toolbar Catalog, Presets & Palettes
@@ -79,6 +80,7 @@ const TOOLBAR_TOOLS = [
   { id: 'callout',       group: 'blocks',    label: 'Callout',          pillText: '✦ Callout', icon: 'sparkles',       desc: 'Insert any of 32 styled callouts' },
   { id: 'case',          group: 'blocks',    label: 'Case',             pillText: 'Case',      icon: 'briefcase',      desc: 'Insert interactive Case study card' },
   { id: 'table',         group: 'blocks',    label: 'Table',            pillText: 'Table',     icon: 'table',          desc: 'Insert interactive resizable Table' },
+  { id: 'dsm',           group: 'blocks',    label: 'DSM-5',            pillText: 'DSM',       icon: 'clipboard-list', desc: 'Insert interactive DSM-5-TR criteria card (Paste, Vault, ICD-10)' },
   { id: 'columns',       group: 'blocks',    label: 'Columns',          pillText: 'Columns',   icon: 'columns-2',      desc: 'Insert side-by-side [!multi-column] cards' },
 
   // Text Formatting
@@ -114,7 +116,7 @@ const TOOLBAR_TOOLS = [
 const TOOLBAR_TOOL_MAP = new Map(TOOLBAR_TOOLS.map(t => [t.id, t]));
 
 const DEFAULT_TOOLBAR_ITEMS = [
-  'callout', 'case', 'table', 'columns',
+  'callout', 'case', 'table', 'dsm', 'columns',
   'bold', 'italic', 'underline', 'highlight',
   'text-color', 'bg-color',
   'checklist', 'inline-math'
@@ -129,13 +131,13 @@ const TOOLBAR_PRESETS = [
   {
     id: 'blocks',
     label: 'Astrolabe Only',
-    items: ['callout', 'case', 'table', 'columns']
+    items: ['callout', 'case', 'table', 'dsm', 'columns']
   },
   {
     id: 'study-full',
     label: 'Full Study Kit',
     items: [
-      'callout', 'case', 'table', 'columns',
+      'callout', 'case', 'table', 'dsm', 'columns',
       'bold', 'italic', 'underline', 'strikethrough', 'highlight', 'superscript', 'subscript', 'inline-code',
       'text-color', 'bg-color',
       'headings', 'bullet-list', 'numbered-list', 'checklist', 'blockquote',
@@ -175,7 +177,8 @@ const DEFAULT_SHORTHANDS = [
   { trigger: 'def:',  type: 'abstract',  title: 'Definition' },
   { trigger: 'exam:', type: 'exam',      title: 'Exam' },
   { trigger: 'case:', type: 'case',      title: 'Clinical Case' },
-  { trigger: 'tbl:',  type: 'table',     title: 'Comparison Table' }
+  { trigger: 'tbl:',  type: 'table',     title: 'Comparison Table' },
+  { trigger: 'dsm:',  type: 'dsm',       title: 'Disorder Name' }
 ];
 
 const DEFAULT_SETTINGS = {
@@ -185,6 +188,7 @@ const DEFAULT_SETTINGS = {
   toolbarItems: DEFAULT_TOOLBAR_ITEMS.slice(),
   enableShorthands: true,
   shorthands: DEFAULT_SHORTHANDS.map(s => Object.assign({}, s)),
+  dsmFolder: '',
   lastTextColor: '#b56178',
   lastBgColor: 'rgba(214, 134, 158, 0.34)'
 };
@@ -1268,6 +1272,913 @@ class AstrolabeWidget {
 }
 
 // ===========================================================================
+// DSM-5-TR Diagnostic Criteria Parser, Serializer & Smart Auto-Parser
+// ===========================================================================
+
+const DSM_FENCE_OPEN_RE = /^\s*(`{3,}|~{3,})\s*(?:astrolabe-dsm|aster-dsm|dsm)\b/i;
+
+const WORD_TO_NUM = {
+  one: 1, two: 2, three: 3, four: 4, five: 5,
+  six: 6, seven: 7, eight: 8, nine: 9, ten: 10
+};
+
+function isRuleOutCriterion(label, text) {
+  const hay = `${label || ''} ${text || ''}`.toLowerCase();
+  return /rule[\s-]?out|not attributable|not better explained|never been a manic|exclude|physiological effects/.test(hay);
+}
+
+function parseDsmBlock(source) {
+  const lines = source.replace(/\r\n/g, '\n').split('\n');
+  const data = {
+    title: 'Disorder Name',
+    code: '',
+    duration: '',
+    threshold: 0,
+    specifiers: [],
+    criteria: []
+  };
+
+  let idx = 0;
+  while (idx < lines.length) {
+    const ln = lines[idx].trim();
+    if (ln === '---') { idx++; break; }
+    if (/^[A-Za-z0-9–-]{1,6}\s*\|/.test(ln)) break;
+    const kv = /^([a-zA-Z_-]+)\s*:\s*(.*)$/.exec(ln);
+    if (kv) {
+      const k = kv[1].toLowerCase();
+      const v = kv[2].trim();
+      if (k === 'title') data.title = v;
+      else if (k === 'code') data.code = v;
+      else if (k === 'duration') data.duration = v;
+      else if (k === 'threshold') {
+        const n = parseInt(v, 10);
+        if (!Number.isNaN(n) && n >= 0) data.threshold = n;
+      } else if (k === 'specifiers') {
+        data.specifiers = v ? v.split(',').map(s => s.trim()).filter(Boolean) : [];
+      }
+      idx++;
+    } else {
+      break;
+    }
+  }
+
+  let cur = null;
+  for (; idx < lines.length; idx++) {
+    const raw = lines[idx];
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === '---') continue;
+
+    // Specifiers footer line if placed at bottom
+    const specMatch = /^specifiers\s*:\s*(.*)$/i.exec(trimmed);
+    if (specMatch) {
+      data.specifiers = specMatch[1].split(',').map(s => s.trim()).filter(Boolean);
+      continue;
+    }
+
+    // Checkable symptom line: - [ ] text or - [x] text
+    const cbMatch = /^[-*]\s+\[([ xX])\]\s*(.*)$/.exec(trimmed);
+    if (cbMatch) {
+      if (!cur) {
+        cur = { label: 'A', text: '', symptoms: [] };
+        data.criteria.push(cur);
+      }
+      let sText = cbMatch[2].trim();
+      let core = false;
+      if (/[★*]$/.test(sText) && !/\*\*$/.test(sText)) {
+        core = true;
+        sText = sText.replace(/\s*[★*]$/, '').trim();
+      }
+      cur.symptoms.push({ checked: cbMatch[1].toLowerCase() === 'x', text: sText, core });
+      continue;
+    }
+
+    // Criterion header line: A | Description
+    const critMatch = /^([^|]{1,12}?)\s*\|\s*(.*)$/.exec(trimmed);
+    if (critMatch) {
+      cur = { label: critMatch[1].trim(), text: critMatch[2].trim(), symptoms: [] };
+      data.criteria.push(cur);
+      continue;
+    }
+
+    // Continuation text
+    if (cur) {
+      cur.text = cur.text ? `${cur.text}\n${trimmed}` : trimmed;
+    } else {
+      cur = { label: 'A', text: trimmed, symptoms: [] };
+      data.criteria.push(cur);
+    }
+  }
+
+  if (data.criteria.length === 0) {
+    data.criteria.push(
+      { label: 'A', text: 'Core symptoms and threshold.', symptoms: [{ checked: false, text: 'Primary symptom', core: true }, { checked: false, text: 'Additional symptom', core: false }] },
+      { label: 'B', text: 'Clinically significant distress or impairment in social, occupational, or other functioning.', symptoms: [] },
+      { label: 'C', text: 'Rule-out: Not attributable to physiological effects of a substance or another medical condition.', symptoms: [] }
+    );
+  }
+
+  return data;
+}
+
+function serializeDsmBlock(data) {
+  const lines = [];
+  lines.push(`title: ${data.title || 'Disorder Name'}`);
+  if (data.code) lines.push(`code: ${data.code}`);
+  if (data.duration) lines.push(`duration: ${data.duration}`);
+  if (data.threshold > 0) lines.push(`threshold: ${data.threshold}`);
+  if (Array.isArray(data.specifiers) && data.specifiers.length) {
+    lines.push(`specifiers: ${data.specifiers.join(', ')}`);
+  }
+  lines.push('---');
+  for (const c of data.criteria) {
+    const cleanText = String(c.text || '').replace(/\r?\n/g, ' ').trim();
+    lines.push(`${(c.label || 'A').trim()} | ${cleanText}`);
+    for (const s of (c.symptoms || [])) {
+      const box = s.checked ? 'x' : ' ';
+      const star = s.core ? ' ★' : '';
+      lines.push(`- [${box}] ${String(s.text || '').replace(/\r?\n/g, ' ').trim()}${star}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function parseRawDsmText(rawText) {
+  // Normalize PDF line breaks & soft hyphens
+  const cleaned = String(rawText || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/([a-z])-\n([a-z])/g, '$1$2')
+    .replace(/\u2013|\u2014/g, '-')
+    .trim();
+
+  const data = {
+    title: 'Disorder Name',
+    code: '',
+    duration: '',
+    threshold: 0,
+    specifiers: [],
+    criteria: []
+  };
+
+  if (!cleaned) return data;
+
+  // Detect ICD-10-CM code (e.g. F32.9, F41.1, F43.10, G47.00)
+  const codeMatch = /\b([FG]\d{2}(?:\.\d{1,2}[A-Z]?)?)\b/.exec(cleaned);
+  if (codeMatch) data.code = codeMatch[1];
+
+  // Detect Duration (e.g. "2-week period", "at least 6 months", "for at least 1 month")
+  const durMatch = /(?:at least\s+|for\s+|during the same\s+|over\s+)?(\d+(?:\s*-\s*|\s+)(?:day|week|month|year)s?)/i.exec(cleaned);
+  if (durMatch) {
+    const norm = durMatch[1].replace(/\s*-\s*/g, ' ').replace(/\s+/g, ' ').trim();
+    data.duration = `≥ ${norm}`;
+  }
+
+  // Detect Threshold (e.g. "Five (or more)", "at least 3", "≥ 5", "six or more")
+  const threshMatch = /(?:at least\s+|≥\s*|>=?\s*)?(\b\d+\b|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)\s*(?:\(\s*or more\s*\)|or more|\+)(?:\s+of\s+the\s+following|\s+symptoms|\s+criteria)?/i.exec(cleaned);
+  if (threshMatch) {
+    const tok = threshMatch[1].toLowerCase();
+    const num = WORD_TO_NUM[tok] || parseInt(tok, 10);
+    if (num >= 2 && num <= 15) data.threshold = num;
+  }
+
+  // Detect required core symptom numbers like "either (1) ... or (2) ..."
+  const coreIndices = new Set();
+  const coreMention = /at least one of the symptoms is (?:either\s+)?\(?(\d+)\)?[^.\n]*(?:or\s+\(?(\d+)\)?)?/i.exec(cleaned);
+  if (coreMention) {
+    if (coreMention[1]) coreIndices.add(parseInt(coreMention[1], 10));
+    if (coreMention[2]) coreIndices.add(parseInt(coreMention[2], 10));
+  }
+
+  const lines = cleaned.split('\n').map(l => l.trim()).filter(Boolean);
+  let startIdx = 0;
+
+  // Extract title from top lines before "Diagnostic Criteria" or "A."
+  const titleLines = [];
+  while (startIdx < lines.length) {
+    const ln = lines[startIdx];
+    if (/^(?:diagnostic criteria|criteria)\b/i.test(ln)) { startIdx++; break; }
+    if (/^(?:criterion\s+)?[A-I][.:]\s+/i.test(ln)) break;
+    titleLines.push(ln);
+    startIdx++;
+  }
+  if (titleLines.length > 0) {
+    const rawTitle = titleLines[0]
+      .replace(/\b\d{3}(?:\.\d+)?\b/g, '')
+      .replace(/\(\s*[FG]\d{2}(?:\.\d+)?\s*\)/g, '')
+      .replace(/\b[FG]\d{2}(?:\.\d+)?\b/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    if (rawTitle.length >= 2 && rawTitle.length <= 90) data.title = rawTitle;
+  }
+
+  let cur = null;
+  let inSpecifiers = false;
+  let symCounter = 0;
+
+  for (let i = startIdx; i < lines.length; i++) {
+    const ln = lines[i];
+
+    // Specifiers section
+    const specHead = /^(?:specify\s+(?:whether|if|current severity)|specifiers?)\s*:?\s*(.*)$/i.exec(ln);
+    if (specHead) {
+      inSpecifiers = true;
+      const tail = specHead[1].trim();
+      if (tail) {
+        tail.split(/[;,]/).map(s => s.replace(/^with\s+/i, '').trim()).filter(Boolean).forEach(s => {
+          if (s.length <= 45 && !data.specifiers.includes(s)) data.specifiers.push(s);
+        });
+      }
+      continue;
+    }
+
+    if (inSpecifiers) {
+      const spItem = ln.replace(/^[-•*]\s+/, '').replace(/^(?:with\s+)/i, '').replace(/[:.].*$/, '').trim();
+      if (spItem && spItem.length >= 3 && spItem.length <= 45 && !/^note\b/i.test(spItem)) {
+        if (!data.specifiers.includes(spItem)) data.specifiers.push(spItem);
+      }
+      continue;
+    }
+
+    // New Criterion: "A. ..." or "Criterion A: ..."
+    const critRe = /^(?:criterion\s+)?([A-I])[.:]\s+(.*)$/i.exec(ln);
+    if (critRe) {
+      cur = { label: critRe[1].toUpperCase(), text: critRe[2].trim(), symptoms: [] };
+      data.criteria.push(cur);
+      symCounter = 0;
+      continue;
+    }
+
+    // Numbered symptom inside a criterion: "1. ..." or "(1) ..." or "• ..."
+    const numSym = /^(?:\(?(\d{1,2})[.)]|[-•*])\s+(.*)$/.exec(ln);
+    if (numSym && cur) {
+      symCounter++;
+      const idxNum = numSym[1] ? parseInt(numSym[1], 10) : symCounter;
+      const sText = numSym[2].trim();
+      cur.symptoms.push({
+        checked: false,
+        text: sText,
+        core: cur.label === 'A' && coreIndices.has(idxNum)
+      });
+      continue;
+    }
+
+    // Wrapped continuation line -> append to last symptom or current criterion text
+    if (cur) {
+      if (cur.symptoms.length > 0 && !/^note\s*:/i.test(ln)) {
+        const last = cur.symptoms[cur.symptoms.length - 1];
+        last.text = `${last.text} ${ln}`;
+      } else {
+        cur.text = cur.text ? `${cur.text} ${ln}` : ln;
+      }
+    }
+  }
+
+  if (data.criteria.length === 0) {
+    data.criteria.push({ label: 'A', text: cleaned.slice(0, 400), symptoms: [] });
+  }
+
+  return data;
+}
+
+// ===========================================================================
+// Native Interactive DSM-5-TR Criteria Widget (Live Counter + Study Mode)
+// ===========================================================================
+
+class AstrolabeDsmWidget {
+  constructor(plugin, source, el, ctx) {
+    this.plugin = plugin;
+    this.source = source.replace(/\r\n/g, '\n');
+    this.el = el;
+    this.ctx = ctx;
+    this.data = parseDsmBlock(this.source);
+    this.mdComponent = null;
+    this.activeCommit = null;
+    this.dirty = false;
+    this.pasteOpen = false;
+    const key = this.getBlockKey();
+    this.adjustOpen = key ? this.plugin.openAdjustKeys.has(key) : false;
+    this.studyMode = key ? this.plugin.studyDsmKeys.has(key) : false;
+    this.revealedAll = false;
+  }
+
+  isReadingView() {
+    const editRoot = this.el.closest(
+      '.markdown-source-view, .cm-editor, .cm-content, .cm-contentContainer, .cm-scroller, .cm-preview-code-block, .cm-embed-block'
+    );
+    if (editRoot) return false;
+    return !!this.el.closest('.markdown-reading-view, .markdown-preview-view');
+  }
+
+  getBlockKey() {
+    const sec = this.ctx.getSectionInfo(this.el);
+    return sec ? `dsm:${this.ctx.sourcePath}:${sec.lineStart}` : null;
+  }
+
+  stopBlockCollapse(el, preventDefault) {
+    const h = (e) => {
+      e.stopPropagation();
+      if (preventDefault) e.preventDefault();
+    };
+    el.addEventListener('pointerdown', h);
+    el.addEventListener('mousedown', h);
+  }
+
+  flushActiveEdit(deferSave) {
+    if (typeof this.activeCommit === 'function') {
+      const fn = this.activeCommit;
+      this.activeCommit = null;
+      fn(false, !!deferSave);
+    }
+  }
+
+  save(rerender) {
+    this.dirty = false;
+    const oldBody = this.source;
+    const newSource = serializeDsmBlock(this.data);
+    this.source = newSource;
+
+    const el = this.el;
+    const ctx = this.ctx;
+    const plugin = this.plugin;
+    const info = ctx.getSectionInfo(el);
+
+    plugin.queueWrite(async () => {
+      const file = plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
+      if (!file) return;
+      const sec = info || ctx.getSectionInfo(el);
+      try {
+        await plugin.app.vault.process(file, (content) => {
+          const eol = content.includes('\r\n') ? '\r\n' : '\n';
+          const normalized = content.replace(/\r\n/g, '\n');
+
+          if (sec) {
+            const lines = normalized.split('\n');
+            const open = lines[sec.lineStart];
+            const close = lines[sec.lineEnd];
+            if (DSM_FENCE_OPEN_RE.test(open || '') && FENCE_CLOSE_RE.test(close || '')) {
+              const replacement = [open, ...newSource.split('\n'), close];
+              lines.splice(sec.lineStart, sec.lineEnd - sec.lineStart + 1, ...replacement);
+              return lines.join(eol);
+            }
+          }
+
+          if (oldBody && oldBody.trim()) {
+            const idx = normalized.indexOf(oldBody);
+            if (idx !== -1 && normalized.indexOf(oldBody, idx + 1) === -1) {
+              const updated = normalized.slice(0, idx) + newSource + normalized.slice(idx + oldBody.length);
+              return updated.split('\n').join(eol);
+            }
+          }
+          return content;
+        });
+      } catch (err) {
+        console.error('Astrolabe DSM: save failed', err);
+        new Notice('Astrolabe: failed to save DSM card.');
+      }
+    });
+
+    if (rerender) this.render();
+  }
+
+  deleteBlock() {
+    this.flushActiveEdit(true);
+    const oldBody = this.source;
+    const el = this.el;
+    const ctx = this.ctx;
+    const plugin = this.plugin;
+    const info = ctx.getSectionInfo(el);
+
+    plugin.queueWrite(async () => {
+      const file = plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
+      if (!file) return;
+      const sec = info || ctx.getSectionInfo(el);
+      try {
+        await plugin.app.vault.process(file, (content) => {
+          const eol = content.includes('\r\n') ? '\r\n' : '\n';
+          const normalized = content.replace(/\r\n/g, '\n');
+          if (sec) {
+            const lines = normalized.split('\n');
+            const open = lines[sec.lineStart];
+            const close = lines[sec.lineEnd];
+            if (DSM_FENCE_OPEN_RE.test(open || '') && FENCE_CLOSE_RE.test(close || '')) {
+              let end = sec.lineEnd;
+              if ((lines[end + 1] || '').trim() === '') end++;
+              lines.splice(sec.lineStart, end - sec.lineStart + 1);
+              return lines.join(eol);
+            }
+          }
+          if (oldBody && oldBody.trim()) {
+            const idx = normalized.indexOf(oldBody);
+            if (idx !== -1 && normalized.indexOf(oldBody, idx + 1) === -1) {
+              const before = normalized.slice(0, idx);
+              const after = normalized.slice(idx + oldBody.length);
+              const openMatch = before.match(/(?:^|\n)([ \t]*(?:`{3,}|~{3,})[ \t]*(?:astrolabe-dsm|aster-dsm|dsm)\b[^\n]*\n)$/i);
+              const closeMatch = after.match(/^(\s*\n?[ \t]*(?:`{3,}|~{3,})[ \t]*)/);
+              if (openMatch && closeMatch) {
+                const start = idx - openMatch[1].length;
+                let stop = idx + oldBody.length + closeMatch[1].length;
+                if (normalized[stop] === '\n') stop++;
+                return (normalized.slice(0, start) + normalized.slice(stop)).split('\n').join(eol);
+              }
+            }
+          }
+          return content;
+        });
+        new Notice('Astrolabe: DSM card deleted.');
+      } catch (err) {
+        console.error('Astrolabe DSM: delete failed', err);
+      }
+    });
+  }
+
+  async renderMarkdownInto(container, rawText) {
+    container._dsmVer = (container._dsmVer || 0) + 1;
+    const ver = container._dsmVer;
+    container.empty();
+    if (!rawText || !rawText.trim()) return;
+    const mdWrap = container.createDiv({ cls: 'aster-md-render' });
+    try {
+      const owner = this.mdComponent || this.plugin;
+      if (MarkdownRenderer.render) {
+        await MarkdownRenderer.render(this.plugin.app, rawText, mdWrap, this.ctx.sourcePath || '', owner);
+      } else {
+        await MarkdownRenderer.renderMarkdown(rawText, mdWrap, this.ctx.sourcePath || '', owner);
+      }
+      if (container._dsmVer !== ver || container.classList.contains('is-editing')) return;
+    } catch (_) {
+      if (container._dsmVer === ver && !container.classList.contains('is-editing')) container.setText(rawText);
+    }
+  }
+
+  computeSymptomStats() {
+    let total = 0, checked = 0, coreTotal = 0, coreChecked = 0;
+    for (const c of this.data.criteria) {
+      for (const s of (c.symptoms || [])) {
+        total++;
+        if (s.checked) checked++;
+        if (s.core) {
+          coreTotal++;
+          if (s.checked) coreChecked++;
+        }
+      }
+    }
+    const target = this.data.threshold > 0 ? this.data.threshold : total;
+    const meetsCount = target > 0 && checked >= target;
+    const meetsCore = coreTotal === 0 || coreChecked >= 1;
+    return { total, checked, target, coreTotal, coreChecked, met: meetsCount && meetsCore, missingCore: meetsCount && !meetsCore };
+  }
+
+  updateCounterPill() {
+    if (!this.counterPillEl) return;
+    const st = this.computeSymptomStats();
+    if (st.total === 0) {
+      this.counterPillEl.style.display = 'none';
+      return;
+    }
+    this.counterPillEl.style.display = 'inline-flex';
+    this.counterPillEl.classList.remove('is-met', 'is-warn');
+    if (st.met) {
+      this.counterPillEl.textContent = `${st.checked} / ${st.target} met ✓`;
+      this.counterPillEl.classList.add('is-met');
+    } else if (st.missingCore) {
+      this.counterPillEl.textContent = `${st.checked} / ${st.target} (need ★)`;
+      this.counterPillEl.classList.add('is-warn');
+    } else {
+      this.counterPillEl.textContent = `${st.checked} / ${st.target} met`;
+    }
+  }
+
+  bindInlinePlainEdit(el, getVal, setVal, placeholder) {
+    if (this.readOnly) return;
+    el.setAttribute('contenteditable', 'true');
+    el.setAttribute('spellcheck', 'false');
+    el.dataset.placeholder = placeholder || '';
+    el.addEventListener('focus', () => this.flushActiveEdit(true));
+    el.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter' || e.key === 'Escape') {
+        e.preventDefault();
+        el.blur();
+      }
+    });
+    el.addEventListener('blur', () => {
+      const next = el.innerText.replace(/\r?\n/g, ' ').trim();
+      if (next !== getVal()) {
+        setVal(next);
+        this.save(false);
+      }
+    });
+  }
+
+  bindRichText(el, getVal, setVal, placeholder) {
+    this.renderMarkdownInto(el, getVal());
+    if (this.readOnly) return;
+    el.dataset.placeholder = placeholder || 'Click to edit…';
+
+    const startEdit = () => {
+      if (this.studyMode || el.classList.contains('is-editing')) return;
+      this.flushActiveEdit(true);
+      const initial = getVal();
+      el.classList.add('is-editing');
+      el.setAttribute('contenteditable', 'true');
+      el.textContent = initial;
+      el.focus();
+      try {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        const sel = window.getSelection();
+        if (sel) { sel.removeAllRanges(); sel.addRange(range); }
+      } catch (_) {}
+
+      let committed = false;
+      const commit = (cancel, deferSave) => {
+        if (committed) return;
+        committed = true;
+        if (this.activeCommit === commit) this.activeCommit = null;
+        const next = cancel ? initial : el.innerText.replace(/\r\n/g, '\n').replace(/\u00a0/g, ' ').trim();
+        el.removeAttribute('contenteditable');
+        el.classList.remove('is-editing');
+        el.removeEventListener('keydown', onKey);
+        el.removeEventListener('blur', onBlur);
+        if (!cancel && next !== initial) {
+          setVal(next);
+          this.dirty = true;
+        }
+        if (!deferSave && this.dirty) this.save(false);
+        this.renderMarkdownInto(el, getVal());
+      };
+
+      const onBlur = () => commit(false, false);
+      const onKey = (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          commit(false, false);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          commit(true, false);
+        }
+      };
+
+      this.activeCommit = commit;
+      el.addEventListener('keydown', onKey);
+      el.addEventListener('blur', onBlur);
+    };
+
+    el.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || this.studyMode) return;
+      if ((e.metaKey || e.ctrlKey) && e.target && e.target.closest && e.target.closest('a')) return;
+      if (el.classList.contains('is-editing')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      startEdit();
+    });
+  }
+
+  render() {
+    this.activeCommit = null;
+    if (this.mdComponent) this.mdComponent.unload();
+    this.mdComponent = new Component();
+    this.mdComponent.load();
+
+    this.readOnly = this.isReadingView();
+    this.el.empty();
+
+    const wrap = this.el.createDiv({
+      cls: 'aster-widget aster-dsm-widget' +
+        (this.adjustOpen ? ' is-adjust-open' : '') +
+        (this.studyMode ? ' is-study-mode' : '') +
+        (this.readOnly ? ' is-readonly' : '')
+    });
+
+    if (!this.readOnly) {
+      wrap.addEventListener('pointerdown', (e) => e.stopPropagation());
+      wrap.addEventListener('mousedown', (e) => e.stopPropagation());
+      wrap.addEventListener('click', (e) => e.stopPropagation());
+    }
+
+    const card = wrap.createDiv({ cls: 'aster-dsm-card' });
+
+    // 1. Header Strip (Title, Code, Duration, Live Counter, Study Mode toggle)
+    const header = card.createDiv({ cls: 'aster-dsm-header' });
+    const leftGroup = header.createDiv({ cls: 'aster-dsm-header-left' });
+
+    const iconSpan = leftGroup.createSpan({ cls: 'aster-widget-icon' });
+    iconSpan.innerHTML = DSM_SVG;
+
+    const titleEl = leftGroup.createSpan({ cls: 'aster-widget-title', text: this.data.title || 'Disorder Name' });
+    this.bindInlinePlainEdit(titleEl, () => this.data.title, (v) => { this.data.title = v; }, 'Disorder Name');
+
+    const codeEl = leftGroup.createSpan({ cls: 'aster-dsm-code', text: this.data.code });
+    codeEl.title = 'ICD-10-CM / DSM-5-TR code (click to edit)';
+    this.bindInlinePlainEdit(codeEl, () => this.data.code, (v) => { this.data.code = v; }, '+ code');
+
+    const rightGroup = header.createDiv({ cls: 'aster-dsm-header-right' });
+
+    const durEl = rightGroup.createSpan({ cls: 'aster-dsm-pill is-duration', text: this.data.duration });
+    durEl.title = 'Duration requirement (click to edit)';
+    this.bindInlinePlainEdit(durEl, () => this.data.duration, (v) => { this.data.duration = v; }, '+ duration');
+
+    this.counterPillEl = rightGroup.createSpan({ cls: 'aster-dsm-pill is-counter' });
+    this.updateCounterPill();
+
+    // Study / Recall Mode Button (works even in Reading View for studying!)
+    const studyBtn = rightGroup.createEl('button', {
+      cls: 'aster-dsm-study-btn' + (this.studyMode ? ' is-active' : ''),
+      text: this.studyMode ? 'Exit Study' : 'Study Mode'
+    });
+    studyBtn.type = 'button';
+    this.stopBlockCollapse(studyBtn, true);
+    studyBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.flushActiveEdit(false);
+      this.studyMode = !this.studyMode;
+      this.revealedAll = false;
+      const key = this.getBlockKey();
+      if (key) {
+        if (this.studyMode) this.plugin.studyDsmKeys.add(key);
+        else this.plugin.studyDsmKeys.delete(key);
+      }
+      this.render();
+    });
+
+    if (this.studyMode) {
+      const revBtn = rightGroup.createEl('button', {
+        cls: 'aster-dsm-study-btn',
+        text: this.revealedAll ? 'Hide All' : 'Reveal All'
+      });
+      revBtn.type = 'button';
+      this.stopBlockCollapse(revBtn, true);
+      revBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.revealedAll = !this.revealedAll;
+        card.querySelectorAll('.aster-dsm-cloak').forEach(el => {
+          el.classList.toggle('is-revealed', this.revealedAll);
+        });
+        revBtn.textContent = this.revealedAll ? 'Hide All' : 'Reveal All';
+      });
+    }
+
+    // 2. Criteria Rows
+    const listWrap = card.createDiv({ cls: 'aster-dsm-criteria' });
+    this.data.criteria.forEach((crit, cIdx) => {
+      const row = listWrap.createDiv({ cls: 'aster-dsm-row' });
+      const ruleOut = isRuleOutCriterion(crit.label, crit.text);
+
+      const badge = row.createSpan({
+        cls: 'aster-dsm-badge' + (ruleOut ? ' is-ruleout' : ''),
+        text: crit.label || String.fromCharCode(65 + cIdx)
+      });
+      this.bindInlinePlainEdit(badge, () => crit.label, (v) => { crit.label = v || 'A'; }, 'A');
+
+      const body = row.createDiv({ cls: 'aster-dsm-row-body' });
+      const cloakTarget = body.createDiv({ cls: this.studyMode ? 'aster-dsm-cloak' + (this.revealedAll ? ' is-revealed' : '') : '' });
+      if (this.studyMode) {
+        cloakTarget.title = 'Click to reveal / hide';
+        this.stopBlockCollapse(cloakTarget, false);
+        cloakTarget.addEventListener('click', (e) => {
+          e.stopPropagation();
+          cloakTarget.classList.toggle('is-revealed');
+        });
+      }
+
+      const descEl = cloakTarget.createDiv({ cls: 'aster-dsm-desc' });
+      this.bindRichText(descEl, () => crit.text, (v) => { crit.text = v; }, 'Click to write criterion description…');
+
+      // Sub-symptoms list
+      if (Array.isArray(crit.symptoms) && crit.symptoms.length > 0) {
+        const symGrid = cloakTarget.createDiv({
+          cls: 'aster-dsm-symptoms' + (crit.symptoms.length >= 4 ? ' is-two-col' : '')
+        });
+        crit.symptoms.forEach((sym, sIdx) => {
+          const item = symGrid.createDiv({ cls: 'aster-dsm-sym' + (sym.checked ? ' is-checked' : '') });
+          const cb = item.createEl('input', { type: 'checkbox', cls: 'aster-dsm-cb' });
+          cb.checked = !!sym.checked;
+          if (!this.readOnly) {
+            cb.addEventListener('pointerdown', (e) => e.stopPropagation());
+            cb.addEventListener('mousedown', (e) => e.stopPropagation());
+            cb.addEventListener('change', (e) => {
+              e.stopPropagation();
+              sym.checked = cb.checked;
+              item.classList.toggle('is-checked', sym.checked);
+              this.updateCounterPill();
+              this.save(false);
+            });
+          } else {
+            cb.addEventListener('change', () => {
+              sym.checked = cb.checked;
+              item.classList.toggle('is-checked', sym.checked);
+              this.updateCounterPill();
+            });
+          }
+
+          const symTextEl = item.createDiv({ cls: 'aster-dsm-sym-text' });
+          this.bindRichText(symTextEl, () => sym.text, (v) => { sym.text = v; }, 'Symptom…');
+
+          if (sym.core) {
+            const star = item.createSpan({ cls: 'aster-dsm-star is-on', text: '★' });
+            star.title = 'Required core symptom (click to toggle)';
+            if (!this.readOnly) {
+              this.stopBlockCollapse(star, true);
+              star.addEventListener('click', (e) => {
+                e.preventDefault(); e.stopPropagation();
+                sym.core = false;
+                this.save(true);
+              });
+            }
+          } else if (!this.readOnly) {
+            const starBtn = item.createEl('button', { cls: 'aster-dsm-mini-btn', text: '☆' });
+            starBtn.type = 'button';
+            starBtn.title = 'Mark as required core symptom (★)';
+            this.stopBlockCollapse(starBtn, true);
+            starBtn.addEventListener('click', (e) => {
+              e.preventDefault(); e.stopPropagation();
+              sym.core = true;
+              this.save(true);
+            });
+          }
+
+          if (!this.readOnly) {
+            const rmSym = item.createEl('button', { cls: 'aster-dsm-mini-btn is-rm', text: '×' });
+            rmSym.type = 'button';
+            rmSym.title = 'Delete symptom';
+            this.stopBlockCollapse(rmSym, true);
+            rmSym.addEventListener('click', (e) => {
+              e.preventDefault(); e.stopPropagation();
+              crit.symptoms.splice(sIdx, 1);
+              this.save(true);
+            });
+          }
+        });
+      }
+
+      if (!this.readOnly && !this.studyMode) {
+        const rowTools = row.createDiv({ cls: 'aster-dsm-row-tools' });
+        const addSymBtn = rowTools.createEl('button', { cls: 'aster-dsm-mini-btn', text: '+ sym' });
+        addSymBtn.type = 'button';
+        addSymBtn.title = 'Add checkable symptom under this criterion';
+        this.stopBlockCollapse(addSymBtn, true);
+        addSymBtn.addEventListener('click', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          if (!Array.isArray(crit.symptoms)) crit.symptoms = [];
+          crit.symptoms.push({ checked: false, text: 'New symptom', core: false });
+          this.save(true);
+        });
+
+        if (this.data.criteria.length > 1) {
+          const delRowBtn = rowTools.createEl('button', { cls: 'aster-dsm-mini-btn is-rm', text: '×' });
+          delRowBtn.type = 'button';
+          delRowBtn.title = 'Delete criterion';
+          this.stopBlockCollapse(delRowBtn, true);
+          delRowBtn.addEventListener('click', (e) => {
+            e.preventDefault(); e.stopPropagation();
+            this.data.criteria.splice(cIdx, 1);
+            this.save(true);
+          });
+        }
+      }
+    });
+
+    // 3. Specifiers Strip
+    if (Array.isArray(this.data.specifiers) && this.data.specifiers.length > 0) {
+      const foot = card.createDiv({ cls: 'aster-dsm-footer' });
+      foot.createSpan({ cls: 'aster-dsm-footer-lbl', text: 'Specifiers' });
+      for (const sp of this.data.specifiers) {
+        foot.createSpan({ cls: 'aster-dsm-spec-chip', text: sp });
+      }
+    }
+
+    if (this.readOnly) return;
+
+    // 4. Under-Card Adjust Bar & Panel
+    const underBar = wrap.createDiv({ cls: 'aster-under-bar' });
+    const stats = this.computeSymptomStats();
+    if (stats.checked > 0) {
+      const resetBtn = underBar.createEl('button', { cls: 'aster-under-btn', text: '↺ Reset checks' });
+      resetBtn.type = 'button';
+      this.stopBlockCollapse(resetBtn, true);
+      resetBtn.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        this.data.criteria.forEach(c => (c.symptoms || []).forEach(s => { s.checked = false; }));
+        this.save(true);
+      });
+    }
+
+    const adjBtn = underBar.createEl('button', {
+      cls: 'aster-under-btn is-toggle',
+      text: this.adjustOpen ? '✦ Hide Adjust' : '✦ Adjust DSM'
+    });
+    adjBtn.type = 'button';
+    this.stopBlockCollapse(adjBtn, true);
+    adjBtn.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      this.flushActiveEdit(false);
+      this.adjustOpen = !this.adjustOpen;
+      const key = this.getBlockKey();
+      if (key) {
+        if (this.adjustOpen) this.plugin.openAdjustKeys.add(key);
+        else this.plugin.openAdjustKeys.delete(key);
+      }
+      this.render();
+    });
+
+    if (this.adjustOpen) {
+      this.renderUnderPanel(wrap);
+    }
+  }
+
+  renderUnderPanel(parent) {
+    const panel = parent.createDiv({ cls: 'aster-under-panel' });
+
+    const thSec = this.plugin.makeSection(panel, 'Symptom Threshold (for live "met ✓" counter)');
+    this.plugin.makePillRow(
+      thSec,
+      [
+        { id: '0', label: 'Auto (all)' },
+        { id: '2', label: '≥ 2' },
+        { id: '3', label: '≥ 3' },
+        { id: '4', label: '≥ 4' },
+        { id: '5', label: '≥ 5' },
+        { id: '6', label: '≥ 6' }
+      ],
+      String(this.data.threshold || 0),
+      (v) => {
+        this.data.threshold = parseInt(v, 10) || 0;
+        this.save(true);
+      }
+    );
+
+    const spSec = this.plugin.makeSection(panel, 'Specifiers (comma-separated)');
+    const spInp = document.createElement('input');
+    spInp.className = 'aster-input';
+    spInp.placeholder = 'e.g. Anxious distress, Melancholic, Seasonal';
+    spInp.value = (this.data.specifiers || []).join(', ');
+    spInp.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); spInp.blur(); }
+    });
+    spInp.addEventListener('blur', () => {
+      this.data.specifiers = spInp.value.split(',').map(s => s.trim()).filter(Boolean);
+      this.save(true);
+    });
+    spSec.appendChild(spInp);
+
+    const actSec = this.plugin.makeSection(panel, 'Criteria & Actions');
+    const actRow = actSec.createDiv({ cls: 'aster-pills' });
+    actRow.appendChild(this.plugin.makeSimplePill('+ Add Criterion', () => {
+      const nextChar = String.fromCharCode(65 + this.data.criteria.length);
+      this.data.criteria.push({ label: nextChar, text: 'Describe criterion…', symptoms: [] });
+      this.save(true);
+    }));
+    actRow.appendChild(this.plugin.makeSimplePill('📋 Paste & Auto-Parse', () => {
+      this.pasteOpen = !this.pasteOpen;
+      this.render();
+    }));
+    const delPill = this.plugin.makeSimplePill('Delete DSM Card', () => this.deleteBlock());
+    delPill.classList.add('is-danger');
+    actRow.appendChild(delPill);
+
+    if (this.pasteOpen) {
+      const pSec = this.plugin.makeSection(panel, 'Paste raw DSM-5-TR criteria from your PDF / textbook');
+      const ta = document.createElement('textarea');
+      ta.className = 'aster-textarea';
+      ta.rows = 5;
+      ta.placeholder = 'Paste disorder name, F-code, Criteria A–E, numbered symptoms, and Specify if...';
+      ta.addEventListener('keydown', (e) => e.stopPropagation());
+      pSec.appendChild(ta);
+
+      const applyBtn = document.createElement('button');
+      applyBtn.type = 'button';
+      applyBtn.className = 'aster-action-btn';
+      applyBtn.style.width = '100%';
+      applyBtn.style.marginTop = '6px';
+      applyBtn.textContent = '✦ Auto-Parse & Fill This Card';
+      this.stopBlockCollapse(applyBtn, true);
+      applyBtn.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (!ta.value.trim()) return;
+        this.data = parseRawDsmText(ta.value);
+        this.pasteOpen = false;
+        this.save(true);
+        new Notice(`Parsed "${this.data.title}" (${this.data.criteria.length} criteria)!`);
+      });
+      pSec.appendChild(applyBtn);
+    }
+  }
+
+  destroy() {
+    this.flushActiveEdit(false);
+    if (this.dirty) this.save(false);
+    if (this.mdComponent) {
+      this.mdComponent.unload();
+      this.mdComponent = null;
+    }
+  }
+}
+
+// ===========================================================================
 // Main Astrolabe Plugin
 // ===========================================================================
 
@@ -1285,6 +2196,19 @@ class AstrolabePlugin extends Plugin {
     if (!Array.isArray(this.data.shorthands)) {
       this.data.shorthands = DEFAULT_SHORTHANDS.map(s => Object.assign({}, s));
     }
+    // One-time upgrade for existing saved data so DSM button & dsm: shorthand appear automatically
+    if (!this.data._dsmInitialized) {
+      if (!this.data.toolbarItems.includes('dsm')) {
+        const tblIdx = this.data.toolbarItems.indexOf('table');
+        if (tblIdx >= 0) this.data.toolbarItems.splice(tblIdx + 1, 0, 'dsm');
+        else this.data.toolbarItems.unshift('dsm');
+      }
+      if (!this.data.shorthands.some(s => s && s.type === 'dsm')) {
+        this.data.shorthands.push({ trigger: 'dsm:', type: 'dsm', title: 'Disorder Name' });
+      }
+      this.data._dsmInitialized = true;
+      this.saveData(this.data);
+    }
     this._lastSpaceAt = 0;
     this._expandingShorthand = false;
     this.popoverEl = null;
@@ -1292,6 +2216,7 @@ class AstrolabePlugin extends Plugin {
     this.contextBtnEl = null;
     this.observer = null;
     this.openAdjustKeys = new Set();
+    this.studyDsmKeys = new Set();
 
     this.addSettingTab(new AstrolabeSettingTab(this.app, this));
 
@@ -1309,6 +2234,16 @@ class AstrolabePlugin extends Plugin {
     for (const lang of ['astrolabe-table', 'aster-table']) {
       this.registerMarkdownCodeBlockProcessor(lang, (source, el, ctx) => {
         const widget = new AstrolabeWidget(this, 'table', source, el, ctx);
+        const child = new MarkdownRenderChild(el);
+        child.register(() => widget.destroy());
+        ctx.addChild(child);
+        widget.render();
+      });
+    }
+
+    for (const lang of ['astrolabe-dsm', 'aster-dsm', 'dsm']) {
+      this.registerMarkdownCodeBlockProcessor(lang, (source, el, ctx) => {
+        const widget = new AstrolabeDsmWidget(this, source, el, ctx);
         const child = new MarkdownRenderChild(el);
         child.register(() => widget.destroy());
         ctx.addChild(child);
@@ -1375,12 +2310,18 @@ class AstrolabePlugin extends Plugin {
     });
 
     this.addCommand({
+      id: 'insert-dsm',
+      name: 'Insert interactive DSM-5 Criteria card (builder)',
+      callback: () => this.openInsertDsmPopover()
+    });
+
+    this.addCommand({
       id: 'insert-multi-column',
       name: 'Insert [!multi-column] side-by-side cards (builder)',
       callback: () => this.openInsertColumnsPopover()
     });
 
-    // Direct Slash Commands (/) — type /important, /example, /tip, /case, /table, /columns + Enter!
+    // Direct Slash Commands (/) — type /important, /example, /tip, /case, /table, /dsm, /columns + Enter!
     for (const c of CALLOUT_TYPES) {
       this.addCommand({
         id: `callout-${c.id}`,
@@ -1399,6 +2340,12 @@ class AstrolabePlugin extends Plugin {
       id: 'quick-table',
       name: 'Callout: Table (interactive table)',
       editorCallback: (editor) => this.insertQuickTable(editor)
+    });
+
+    this.addCommand({
+      id: 'quick-dsm',
+      name: 'Callout: DSM-5 Criteria (interactive card)',
+      editorCallback: (editor) => this.insertQuickDsm(editor)
     });
 
     this.addCommand({
@@ -1584,6 +2531,25 @@ class AstrolabePlugin extends Plugin {
         ].join('\n');
         editor.replaceRange(block, rangeFrom, rangeTo);
         editor.setCursor({ line: from.line + 11, ch: 0 });
+      } else if (match.type === 'dsm') {
+        const block = [
+          '```astrolabe-dsm',
+          `title: ${match.title || 'Disorder Name'}`,
+          'code: F00.0',
+          'duration: ≥ 2 weeks',
+          'threshold: 5',
+          'specifiers: Mild, Moderate, Severe',
+          '---',
+          'A | Core symptoms and threshold',
+          '- [ ] Primary symptom ★',
+          '- [ ] Additional symptom',
+          'B | Clinically significant distress or functional impairment.',
+          'C | Rule-out: Not attributable to a substance or another medical condition.',
+          '```',
+          ''
+        ].join('\n');
+        editor.replaceRange(block, rangeFrom, rangeTo);
+        editor.setCursor({ line: from.line + 13, ch: 0 });
       } else {
         const calloutMeta = CALLOUT_TYPES.find(c => c.id === match.type);
         const title = match.title || (calloutMeta ? calloutMeta.label : match.type);
@@ -1821,6 +2787,7 @@ class AstrolabePlugin extends Plugin {
       case 'callout':       return this.openInsertCalloutPopover(anchorEl);
       case 'case':          return this.openInsertCasePopover(anchorEl);
       case 'table':         return this.openInsertTablePopover(anchorEl);
+      case 'dsm':           return this.openInsertDsmPopover(anchorEl);
       case 'columns':       return this.openInsertColumnsPopover(anchorEl);
       case 'bold':          return this.toggleWrap('**', '**');
       case 'italic':        return this.toggleWrap('*', '*');
@@ -3169,6 +4136,338 @@ class AstrolabePlugin extends Plugin {
   }
 
   // =========================================================================
+  // DSM-5-TR Builder: Paste & Auto-Parse, Pull from Vault, Live ICD-10 Lookup
+  // =========================================================================
+
+  insertQuickDsm(editor) {
+    const cursor = editor.getCursor('from');
+    const needLead = editor.getLine(cursor.line).trim().length > 0;
+    const lead = needLead ? '\n\n' : '';
+    const block = [
+      '```astrolabe-dsm',
+      'title: Disorder Name',
+      'code: F00.0',
+      'duration: ≥ 2 weeks',
+      'threshold: 5',
+      'specifiers: Mild, Moderate, Severe',
+      '---',
+      'A | Core symptoms and threshold',
+      '- [ ] Primary symptom ★',
+      '- [ ] Additional symptom',
+      'B | Clinically significant distress or functional impairment.',
+      'C | Rule-out: Not attributable to a substance or another medical condition.',
+      '```'
+    ].join('\n');
+    editor.replaceSelection(lead + block + '\n\n');
+    editor.focus();
+  }
+
+  async scanVaultDsmCards() {
+    const results = [];
+    const folderFilter = (this.data.dsmFolder || '').trim().replace(/^\/+|\/+$/g, '');
+    const files = this.app.vault.getMarkdownFiles();
+    const fenceRe = /```(?:astrolabe-dsm|aster-dsm|dsm)[ \t]*\r?\n([\s\S]*?)```/gi;
+
+    for (const file of files) {
+      if (folderFilter && !file.path.toLowerCase().startsWith(folderFilter.toLowerCase() + '/')) {
+        continue;
+      }
+      try {
+        const content = await this.app.vault.cachedRead(file);
+        if (!content.includes('dsm')) continue;
+        fenceRe.lastIndex = 0;
+        let m;
+        while ((m = fenceRe.exec(content)) !== null) {
+          const parsed = parseDsmBlock(m[1]);
+          results.push({
+            filePath: file.path,
+            fileName: file.basename,
+            data: parsed
+          });
+        }
+      } catch (_) {}
+    }
+    return results;
+  }
+
+  async searchIcd10Codes(query) {
+    const q = (query || '').trim();
+    if (q.length < 2) return [];
+    const url = `https://clinicaltables.nlm.nih.gov/api/icd10cm/v3/search?sf=code,name&terms=${encodeURIComponent(q)}&maxList=12`;
+    const res = await requestUrl({ url, method: 'GET' });
+    const json = res.json || JSON.parse(res.text);
+    const pairs = Array.isArray(json) && Array.isArray(json[3]) ? json[3] : [];
+    // Prioritize F-codes (DSM-5-TR Mental, Behavioral & Neurodevelopmental disorders)
+    const fCodes = pairs.filter(p => /^F/i.test(p[0] || ''));
+    const others = pairs.filter(p => !/^F/i.test(p[0] || ''));
+    return [...fCodes, ...others].slice(0, 8).map(p => ({ code: p[0], name: p[1] }));
+  }
+
+  openInsertDsmPopover(anchorEl) {
+    const pop = this.createPopover('✦ Insert DSM-5-TR Criteria Card', anchorEl);
+    pop.classList.add('is-wide');
+
+    let activeTab = 'paste';
+    const tabBar = document.createElement('div');
+    tabBar.className = 'aster-pills';
+    tabBar.style.marginBottom = '10px';
+    const bodyHost = document.createElement('div');
+
+    const tabs = [
+      { id: 'paste', label: '📋 Paste & Parse' },
+      { id: 'vault', label: '📚 Pull from Vault' },
+      { id: 'new',   label: '✦ New + ICD-10' }
+    ];
+
+    const renderTab = () => {
+      bodyHost.innerHTML = '';
+      Array.from(tabBar.children).forEach((b, idx) => {
+        b.classList.toggle('is-active', tabs[idx].id === activeTab);
+      });
+
+      if (activeTab === 'paste') {
+        const sec = this.makeSection(bodyHost, 'Paste criteria from your DSM-5-TR PDF, eBook, or slides');
+        const ta = document.createElement('textarea');
+        ta.className = 'aster-textarea';
+        ta.rows = 6;
+        ta.placeholder = 'Major Depressive Disorder F32.x\nA. Five (or more) of the following symptoms...\n1. Depressed mood...\n2. Markedly diminished interest...\nB. The symptoms cause clinically significant distress...';
+        sec.appendChild(ta);
+
+        const previewHint = document.createElement('div');
+        previewHint.className = 'aster-empty-hint';
+        previewHint.textContent = 'Auto-detects title, ICD-10 code, duration, threshold, Criteria A–I, checkable symptoms, core ★ symptoms, and Specifiers.';
+        sec.appendChild(previewHint);
+
+        ta.addEventListener('input', () => {
+          if (!ta.value.trim()) {
+            previewHint.textContent = 'Auto-detects title, ICD-10 code, duration, threshold, Criteria A–I, checkable symptoms, core ★ symptoms, and Specifiers.';
+            return;
+          }
+          const parsed = parseRawDsmText(ta.value);
+          const symCount = parsed.criteria.reduce((n, c) => n + (c.symptoms ? c.symptoms.length : 0), 0);
+          const parts = [
+            `"${parsed.title}"`,
+            parsed.code || null,
+            parsed.duration || null,
+            parsed.threshold ? `≥${parsed.threshold}` : null,
+            `${parsed.criteria.length} criteria`,
+            symCount ? `${symCount} symptoms` : null,
+            parsed.specifiers.length ? `${parsed.specifiers.length} specifiers` : null
+          ].filter(Boolean);
+          previewHint.textContent = 'Detected: ' + parts.join(' · ');
+        });
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'aster-action-btn';
+        btn.style.width = '100%';
+        btn.style.marginTop = '8px';
+        btn.textContent = '✦ Auto-Parse & Insert DSM Card';
+        btn.addEventListener('click', () => {
+          if (!ta.value.trim()) {
+            new Notice('Paste DSM-5-TR criteria text first.');
+            return;
+          }
+          const parsed = parseRawDsmText(ta.value);
+          this.insertSnippet('```astrolabe-dsm\n' + serializeDsmBlock(parsed) + '\n```');
+          new Notice(`Inserted "${parsed.title}" DSM card!`);
+        });
+        bodyHost.appendChild(btn);
+      } else if (activeTab === 'vault') {
+        const sec = this.makeSection(bodyHost, this.data.dsmFolder ? `Search DSM cards in "${this.data.dsmFolder}/"` : 'Search existing DSM cards across your vault');
+        const inp = document.createElement('input');
+        inp.className = 'aster-input';
+        inp.placeholder = 'Filter by disorder name or F-code…';
+        sec.appendChild(inp);
+
+        const listEl = document.createElement('div');
+        listEl.className = 'aster-dsm-lookup-list';
+        listEl.innerHTML = '<div class="aster-empty-hint">Scanning vault…</div>';
+        bodyHost.appendChild(listEl);
+
+        let allCards = [];
+        const renderMatches = () => {
+          listEl.innerHTML = '';
+          const q = inp.value.trim().toLowerCase();
+          const filtered = allCards.filter(item =>
+            !q ||
+            (item.data.title || '').toLowerCase().includes(q) ||
+            (item.data.code || '').toLowerCase().includes(q) ||
+            item.fileName.toLowerCase().includes(q)
+          );
+          if (filtered.length === 0) {
+            const hint = document.createElement('div');
+            hint.className = 'aster-empty-hint';
+            hint.textContent = allCards.length === 0
+              ? 'No saved DSM cards found in your vault yet. Create one via Paste & Parse and you can pull it into any case note!'
+              : 'No matching DSM cards.';
+            listEl.appendChild(hint);
+            return;
+          }
+          filtered.slice(0, 12).forEach(item => {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'aster-dsm-lookup-row';
+            const left = document.createElement('span');
+            left.className = 'aster-dsm-lookup-title';
+            left.textContent = item.data.title || item.fileName;
+            const right = document.createElement('span');
+            right.className = 'aster-dsm-lookup-meta';
+            right.textContent = [item.data.code, item.data.duration, `${item.data.criteria.length} crit.`].filter(Boolean).join(' · ');
+            row.appendChild(left);
+            row.appendChild(right);
+            row.addEventListener('click', () => {
+              // Deep-clone and reset checkboxes for a fresh case/note
+              const cloned = JSON.parse(JSON.stringify(item.data));
+              cloned.criteria.forEach(c => (c.symptoms || []).forEach(s => { s.checked = false; }));
+              this.insertSnippet('```astrolabe-dsm\n' + serializeDsmBlock(cloned) + '\n```');
+              new Notice(`Pulled "${cloned.title}" from ${item.fileName}!`);
+            });
+            listEl.appendChild(row);
+          });
+        };
+
+        inp.addEventListener('input', renderMatches);
+        this.scanVaultDsmCards().then(cards => {
+          allCards = cards;
+          renderMatches();
+        });
+      } else {
+        const state = { title: 'Major Depressive Disorder', code: '', duration: '≥ 2 weeks', threshold: 5 };
+
+        const lookupSec = this.makeSection(bodyHost, 'Search official ICD-10-CM / DSM-5-TR codes (NLM API)');
+        const searchRow = document.createElement('div');
+        searchRow.style.display = 'flex';
+        searchRow.style.gap = '6px';
+        const qInp = document.createElement('input');
+        qInp.className = 'aster-input';
+        qInp.placeholder = 'e.g. depressive, anxiety, PTSD, ADHD, bipolar…';
+        const goBtn = document.createElement('button');
+        goBtn.type = 'button';
+        goBtn.className = 'aster-pill';
+        goBtn.textContent = 'Lookup';
+        searchRow.appendChild(qInp);
+        searchRow.appendChild(goBtn);
+        lookupSec.appendChild(searchRow);
+
+        const resList = document.createElement('div');
+        resList.className = 'aster-dsm-lookup-list';
+        lookupSec.appendChild(resList);
+
+        const titleSec = this.makeSection(bodyHost, 'Disorder Title');
+        const titleInp = document.createElement('input');
+        titleInp.className = 'aster-input';
+        titleInp.value = state.title;
+        titleInp.addEventListener('input', () => { state.title = titleInp.value; });
+        titleSec.appendChild(titleInp);
+
+        const metaRow = document.createElement('div');
+        metaRow.style.display = 'grid';
+        metaRow.style.gridTemplateColumns = '1fr 1fr';
+        metaRow.style.gap = '8px';
+        metaRow.style.marginBottom = '10px';
+
+        const codeWrap = document.createElement('div');
+        codeWrap.innerHTML = '<div class="aster-label">ICD-10-CM Code</div>';
+        const codeInp = document.createElement('input');
+        codeInp.className = 'aster-input';
+        codeInp.placeholder = 'e.g. F32.9';
+        codeInp.addEventListener('input', () => { state.code = codeInp.value; });
+        codeWrap.appendChild(codeInp);
+
+        const durWrap = document.createElement('div');
+        durWrap.innerHTML = '<div class="aster-label">Duration</div>';
+        const durInp = document.createElement('input');
+        durInp.className = 'aster-input';
+        durInp.value = state.duration;
+        durInp.addEventListener('input', () => { state.duration = durInp.value; });
+        durWrap.appendChild(durInp);
+
+        metaRow.appendChild(codeWrap);
+        metaRow.appendChild(durWrap);
+        bodyHost.appendChild(metaRow);
+
+        const doLookup = async () => {
+          const q = qInp.value.trim();
+          if (q.length < 2) return;
+          resList.innerHTML = '<div class="aster-empty-hint">Searching NLM ICD-10-CM…</div>';
+          try {
+            const hits = await this.searchIcd10Codes(q);
+            resList.innerHTML = '';
+            if (hits.length === 0) {
+              resList.innerHTML = '<div class="aster-empty-hint">No ICD-10-CM matches found.</div>';
+              return;
+            }
+            hits.forEach(h => {
+              const b = document.createElement('button');
+              b.type = 'button';
+              b.className = 'aster-dsm-lookup-row';
+              const t = document.createElement('span');
+              t.className = 'aster-dsm-lookup-title';
+              t.textContent = h.name;
+              const c = document.createElement('span');
+              c.className = 'aster-dsm-lookup-meta';
+              c.textContent = h.code;
+              b.appendChild(t);
+              b.appendChild(c);
+              b.addEventListener('click', () => {
+                state.title = h.name;
+                state.code = h.code;
+                titleInp.value = h.name;
+                codeInp.value = h.code;
+                resList.innerHTML = '';
+              });
+              resList.appendChild(b);
+            });
+          } catch (_) {
+            resList.innerHTML = '<div class="aster-empty-hint">Offline or NLM API unreachable — enter title & code manually.</div>';
+          }
+        };
+
+        goBtn.addEventListener('click', doLookup);
+        qInp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); doLookup(); }
+        });
+
+        const insBtn = document.createElement('button');
+        insBtn.type = 'button';
+        insBtn.className = 'aster-action-btn';
+        insBtn.style.width = '100%';
+        insBtn.textContent = 'Insert Interactive DSM Card';
+        insBtn.addEventListener('click', () => {
+          const data = {
+            title: state.title.trim() || 'Disorder Name',
+            code: state.code.trim(),
+            duration: state.duration.trim(),
+            threshold: state.threshold,
+            specifiers: ['Mild', 'Moderate', 'Severe'],
+            criteria: [
+              { label: 'A', text: 'Core symptoms and threshold', symptoms: [{ checked: false, text: 'Primary symptom', core: true }, { checked: false, text: 'Additional symptom', core: false }] },
+              { label: 'B', text: 'Clinically significant distress or impairment in social, occupational, or other functioning.', symptoms: [] },
+              { label: 'C', text: 'Rule-out: Not attributable to physiological effects of a substance or another medical condition.', symptoms: [] }
+            ]
+          };
+          this.insertSnippet('```astrolabe-dsm\n' + serializeDsmBlock(data) + '\n```');
+        });
+        bodyHost.appendChild(insBtn);
+      }
+
+      this.positionPopover(pop, anchorEl);
+    };
+
+    for (const t of tabs) {
+      tabBar.appendChild(this.makeSimplePill(t.label, () => {
+        activeTab = t.id;
+        renderTab();
+      }));
+    }
+
+    pop.appendChild(tabBar);
+    pop.appendChild(bodyHost);
+    renderTab();
+  }
+
+  // =========================================================================
   // Shared Tiny UI Builders
   // =========================================================================
 
@@ -3402,7 +4701,11 @@ class AstrolabeSettingTab extends PluginSettingTab {
 
     const shList = Array.isArray(this.plugin.data.shorthands) ? this.plugin.data.shorthands : [];
     shList.forEach((sh, idx) => {
-      const targetLabel = sh.type === 'case' ? 'Interactive Case' : sh.type === 'table' ? 'Interactive Table' : `[!${sh.type}]`;
+      const targetLabel =
+        sh.type === 'case' ? 'Interactive Case' :
+        sh.type === 'table' ? 'Interactive Table' :
+        sh.type === 'dsm' ? 'Interactive DSM-5 Card' :
+        `[!${sh.type}]`;
       new Setting(containerEl)
         .setName(`${sh.trigger}  →  ${targetLabel}`)
         .setDesc(`Default title: ${sh.title || '(none)'}`)
@@ -3431,6 +4734,7 @@ class AstrolabeSettingTab extends PluginSettingTab {
       for (const c of CALLOUT_TYPES) dd.addOption(c.id, `[!${c.id}] ${c.label}`);
       dd.addOption('case', 'Interactive Case');
       dd.addOption('table', 'Interactive Table');
+      dd.addOption('dsm', 'Interactive DSM-5 Card');
       dd.setValue(draft.type);
       dd.onChange(val => { draft.type = val; });
     });
@@ -3450,7 +4754,12 @@ class AstrolabeSettingTab extends PluginSettingTab {
         }
         const existingIdx = this.plugin.data.shorthands.findIndex(s => s && s.trigger.toLowerCase() === draft.trigger.toLowerCase());
         const calloutMeta = CALLOUT_TYPES.find(c => c.id === draft.type);
-        const defaultTitle = draft.title || (draft.type === 'case' ? 'Clinical Case' : draft.type === 'table' ? 'Comparison Table' : (calloutMeta ? calloutMeta.label : draft.type));
+        const defaultTitle = draft.title || (
+          draft.type === 'case' ? 'Clinical Case' :
+          draft.type === 'table' ? 'Comparison Table' :
+          draft.type === 'dsm' ? 'Disorder Name' :
+          (calloutMeta ? calloutMeta.label : draft.type)
+        );
         const entry = { trigger: draft.trigger, type: draft.type, title: defaultTitle };
         if (existingIdx >= 0) this.plugin.data.shorthands[existingIdx] = entry;
         else this.plugin.data.shorthands.push(entry);
@@ -3458,6 +4767,20 @@ class AstrolabeSettingTab extends PluginSettingTab {
         this.display();
       })
     );
+
+    // DSM-5-TR Vault Library Folder
+    containerEl.createEl('h2', { text: 'DSM-5-TR Library' });
+    new Setting(containerEl)
+      .setName('Vault DSM folder (optional)')
+      .setDesc('Limit "Pull from Vault" to a specific folder (e.g. DSM-5-TR). Leave blank to search DSM cards across your entire vault.')
+      .addText(txt => txt
+        .setPlaceholder('e.g. DSM-5-TR (or leave blank)')
+        .setValue(this.plugin.data.dsmFolder || '')
+        .onChange(async (val) => {
+          this.plugin.data.dsmFolder = val.trim();
+          await this.plugin.saveData(this.plugin.data);
+        })
+      );
   }
 }
 

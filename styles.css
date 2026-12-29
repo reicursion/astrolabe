@@ -135,8 +135,11 @@
 /* Remove Obsidian's default code-block chrome around our widgets */
 .block-language-astrolabe-case,
 .block-language-astrolabe-table,
+.block-language-astrolabe-dsm,
 .block-language-aster-case,
-.block-language-aster-table {
+.block-language-aster-table,
+.block-language-aster-dsm,
+.block-language-dsm {
   position: relative;
   margin: 6px 0;
   padding: 0 !important;
@@ -146,8 +149,11 @@
 
 .cm-preview-code-block:has(.block-language-astrolabe-case),
 .cm-preview-code-block:has(.block-language-astrolabe-table),
+.cm-preview-code-block:has(.block-language-astrolabe-dsm),
 .cm-preview-code-block:has(.block-language-aster-case),
-.cm-preview-code-block:has(.block-language-aster-table) {
+.cm-preview-code-block:has(.block-language-aster-table),
+.cm-preview-code-block:has(.block-language-aster-dsm),
+.cm-preview-code-block:has(.block-language-dsm) {
   overflow: visible !important;
 }
 
@@ -1023,6 +1029,408 @@
   top: 4px;
   padding: 2px 7px;
   font-size: 10px;
+}
+
+/* ==========================================================================
+   Native Interactive DSM-5-TR Criteria Card (Live Counter + Study Mode)
+   ========================================================================== */
+
+.aster-dsm-widget {
+  padding-right: 0 !important;
+}
+
+.aster-dsm-card {
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  border-radius: 12px;
+  overflow: hidden;
+  background-color: var(--aster-bg, var(--background-primary));
+}
+
+.aster-dsm-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 13px;
+  background-color: var(--aster-pale, var(--background-secondary));
+  border-bottom: 1px solid var(--aster-edge, var(--background-modifier-border));
+}
+
+.aster-dsm-widget.is-study-mode .aster-dsm-header {
+  background-color: color-mix(in srgb, var(--aster-iris, #8a74b8) 12%, var(--aster-pale, var(--background-secondary)));
+}
+
+.aster-dsm-header-left,
+.aster-dsm-header-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.aster-dsm-code {
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background-color: var(--aster-slate-bg, var(--background-modifier-hover));
+  color: var(--aster-slate, var(--text-muted));
+  outline: none;
+  cursor: text;
+}
+
+.aster-dsm-code:empty::before,
+.aster-dsm-pill.is-duration:empty::before {
+  content: attr(data-placeholder);
+  opacity: 0.55;
+  font-weight: 500;
+}
+
+.aster-dsm-widget.is-readonly .aster-dsm-code:empty,
+.aster-dsm-widget.is-readonly .aster-dsm-pill.is-duration:empty {
+  display: none;
+}
+
+.aster-dsm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-interface);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  line-height: 1.3;
+}
+
+.aster-dsm-pill.is-duration {
+  background-color: color-mix(in srgb, var(--aster-gold, #c79244) 16%, var(--aster-bg, var(--background-primary)));
+  color: var(--aster-gold, #b87b28);
+  outline: none;
+  cursor: text;
+}
+
+.aster-dsm-pill.is-counter {
+  background-color: var(--aster-slate-bg, var(--background-modifier-hover));
+  color: var(--aster-slate, var(--text-muted));
+  font-weight: 700;
+}
+
+.aster-dsm-pill.is-counter.is-met {
+  background-color: color-mix(in srgb, var(--aster-sage, #448361) 18%, var(--aster-bg, var(--background-primary)));
+  color: var(--aster-sage, #448361);
+}
+
+.aster-dsm-pill.is-counter.is-warn {
+  background-color: color-mix(in srgb, var(--aster-orange, #cf7020) 18%, var(--aster-bg, var(--background-primary)));
+  color: var(--aster-orange, #cf7020);
+}
+
+.aster-dsm-study-btn {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  background-color: var(--aster-bg, var(--background-primary));
+  color: var(--aster-ink, var(--text-normal));
+  font-family: var(--font-interface);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.3;
+  box-shadow: none !important;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.aster-dsm-study-btn:hover,
+.aster-dsm-study-btn.is-active {
+  background-color: color-mix(in srgb, var(--aster-iris, #8a74b8) 20%, var(--aster-bg, var(--background-primary)));
+  border-color: var(--aster-iris, #8a74b8);
+  color: var(--aster-iris, #8a74b8);
+}
+
+/* Criteria Rows */
+.aster-dsm-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: start;
+  padding: 9px 13px;
+  border-top: 1px dashed var(--aster-edge, var(--background-modifier-border));
+}
+
+.aster-dsm-row:first-child {
+  border-top: 0;
+}
+
+.aster-dsm-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  border-radius: 6px;
+  background-color: var(--aster-tint, var(--background-modifier-hover));
+  color: var(--aster-love, var(--text-accent));
+  border: 1px solid color-mix(in srgb, var(--aster-love, #b56178) 26%, transparent);
+  font-family: var(--font-interface);
+  font-size: 11.5px;
+  font-weight: 700;
+  outline: none;
+  cursor: text;
+}
+
+.aster-dsm-badge.is-ruleout {
+  background-color: var(--aster-slate-bg, var(--background-secondary));
+  color: var(--aster-slate, var(--text-muted));
+  border-color: color-mix(in srgb, var(--aster-slate, #5f7488) 26%, transparent);
+}
+
+.aster-dsm-row-body {
+  min-width: 0;
+}
+
+.aster-dsm-desc {
+  font-size: 0.93em;
+  line-height: 1.5;
+  color: var(--aster-ink, var(--text-normal));
+  cursor: text;
+  outline: none;
+  border-radius: 6px;
+  padding: 1px 4px;
+  margin: -1px -4px;
+}
+
+.aster-dsm-desc:empty::before,
+.aster-dsm-sym-text:empty::before {
+  content: attr(data-placeholder);
+  color: var(--aster-faint, var(--text-faint));
+  font-style: italic;
+}
+
+.aster-dsm-desc.is-editing,
+.aster-dsm-sym-text.is-editing {
+  background-color: var(--aster-bg, var(--background-primary));
+  box-shadow: inset 0 0 0 1.5px var(--aster-hot, var(--interactive-accent));
+  white-space: pre-wrap;
+}
+
+/* Checkable Symptoms Grid */
+.aster-dsm-symptoms {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 5px 14px;
+  margin-top: 7px;
+}
+
+.aster-dsm-symptoms.is-two-col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 560px) {
+  .aster-dsm-symptoms.is-two-col {
+    grid-template-columns: 1fr;
+  }
+}
+
+.aster-dsm-sym {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 0.9em;
+  line-height: 1.45;
+}
+
+.aster-dsm-cb {
+  margin: 3px 0 0 !important;
+  flex: none;
+  accent-color: var(--aster-love, var(--interactive-accent));
+  cursor: pointer;
+}
+
+.aster-dsm-sym-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--aster-ink, var(--text-normal));
+  cursor: text;
+  outline: none;
+  border-radius: 5px;
+  padding: 0 3px;
+  margin: 0 -3px;
+}
+
+.aster-dsm-sym.is-checked .aster-dsm-sym-text {
+  color: var(--aster-ink, var(--text-normal));
+  font-weight: 500;
+}
+
+.aster-dsm-star.is-on {
+  color: var(--aster-love, #b56178);
+  font-size: 11px;
+  cursor: pointer;
+  flex: none;
+  margin-top: 1px;
+}
+
+.aster-dsm-row-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0;
+  transition: opacity 110ms ease;
+}
+
+.aster-dsm-row:hover .aster-dsm-row-tools {
+  opacity: 1;
+}
+
+.aster-dsm-mini-btn {
+  border: 0;
+  background-color: var(--aster-soft, var(--background-modifier-hover));
+  color: var(--aster-dim, var(--text-muted));
+  border-radius: 6px;
+  padding: 1px 5px;
+  font-family: var(--font-interface);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.4;
+  box-shadow: none !important;
+  opacity: 0;
+  transition: opacity 110ms ease, background-color 110ms ease, color 110ms ease;
+}
+
+.aster-dsm-row:hover .aster-dsm-row-tools .aster-dsm-mini-btn,
+.aster-dsm-sym:hover .aster-dsm-mini-btn,
+.aster-dsm-mini-btn:hover {
+  opacity: 1;
+}
+
+.aster-dsm-mini-btn:hover {
+  background-color: var(--aster-tab, var(--background-modifier-hover));
+  color: var(--aster-tabink, var(--text-accent));
+}
+
+.aster-dsm-mini-btn.is-rm:hover {
+  background-color: var(--aster-red-bg, #fdebec);
+  color: var(--aster-red, #d44c47);
+}
+
+/* Study / Recall Mode Blur Cloak */
+.aster-dsm-cloak {
+  filter: blur(5px);
+  opacity: 0.62;
+  cursor: pointer;
+  user-select: none;
+  transition: filter 160ms ease, opacity 160ms ease;
+}
+
+.aster-dsm-cloak.is-revealed {
+  filter: none;
+  opacity: 1;
+  user-select: text;
+}
+
+/* Specifiers Strip */
+.aster-dsm-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 13px;
+  background-color: var(--aster-pale, var(--background-secondary));
+  border-top: 1px solid var(--aster-edge, var(--background-modifier-border));
+}
+
+.aster-dsm-footer-lbl {
+  font-family: var(--font-interface);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--aster-dim, var(--text-muted));
+  margin-right: 3px;
+}
+
+.aster-dsm-spec-chip {
+  font-family: var(--font-interface);
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  background-color: var(--aster-bg, var(--background-primary));
+  color: var(--aster-ink, var(--text-normal));
+}
+
+/* Textarea & Vault / ICD-10 Lookup Rows inside DSM Popover */
+.aster-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  background-color: var(--aster-pale, var(--background-secondary));
+  color: var(--aster-ink, var(--text-normal));
+  font-family: var(--font-text);
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.aster-textarea:focus {
+  outline: none;
+  border-color: var(--aster-hot, var(--interactive-accent));
+}
+
+.aster-dsm-lookup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  max-height: 185px;
+  overflow-y: auto;
+}
+
+.aster-dsm-lookup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  background-color: var(--aster-pale, var(--background-secondary));
+  color: var(--aster-ink, var(--text-normal));
+  font-family: var(--font-interface);
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: none !important;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.aster-dsm-lookup-row:hover {
+  background-color: var(--aster-soft, var(--background-modifier-hover));
+  border-color: var(--aster-ring, var(--interactive-accent));
+}
+
+.aster-dsm-lookup-title {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aster-dsm-lookup-meta {
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  color: var(--aster-dim, var(--text-muted));
+  flex: none;
 }
 
 /* Mobile / touch: keep interactive controls visible */

@@ -2514,10 +2514,44 @@ body.astrolabe-bar-top .workspace-split.mod-root .workspace-leaf-content[data-ty
 .aster-sm-aiinfo {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   font-size: 12px;
   font-weight: 600;
   color: var(--aster-ink, var(--text-normal));
+}
+
+.aster-sm-model-select {
+  height: 28px;
+  max-width: 240px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  background: var(--aster-paper, var(--background-primary));
+  color: var(--aster-ink, var(--text-normal));
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.aster-sm-mini-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--aster-edge, var(--background-modifier-border));
+  background: var(--aster-paper, var(--background-primary));
+  color: var(--aster-dim, var(--text-muted));
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aster-sm-mini-btn:hover {
+  color: var(--aster-ink, var(--text-normal));
+  border-color: var(--aster-love, var(--interactive-accent));
 }
 
 .aster-sm-error {

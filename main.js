@@ -9355,9 +9355,57 @@ class AstrolabeFormatModal extends Modal {
       const aiBar = contentEl.createDiv({ cls: 'aster-sm-aibar' });
       const aiCfg = this.plugin.data.aiPolish || DEFAULT_AI_POLISH;
       const info = aiBar.createDiv({ cls: 'aster-sm-aiinfo' });
-      const provLabel = aiCfg.provider === 'gemini' ? 'Gemini' : 'OpenAI-compatible';
+      const provLabel = aiCfg.provider === 'gemini' ? 'Gemini' : 'OpenAI';
+      info.createSpan({ text: provLabel });
+
+      const fallbackModels = aiCfg.provider === 'gemini'
+        ? ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-3.6-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-2.5-pro', 'gemini-3.1-pro-preview']
+        : ['gpt-4o-mini', 'gpt-4o', 'llama3.1'];
+      const cached = Array.isArray(aiCfg.cachedModels) && aiCfg.cachedModels.length ? aiCfg.cachedModels : fallbackModels;
+      const modelList = Array.from(new Set([aiCfg.model, ...cached].filter(Boolean)));
+
+      const sel = info.createEl('select', { cls: 'aster-sm-model-select', attr: { title: 'Switch AI model' } });
+      for (const m of modelList) {
+        const opt = sel.createEl('option', { value: m, text: m });
+        if (m === aiCfg.model) opt.selected = true;
+      }
+      sel.addEventListener('change', async () => {
+        aiCfg.model = sel.value;
+        this.aiError = null;
+        await this.plugin.saveData(this.plugin.data);
+        this.render();
+      });
+
+      const refreshBtn = info.createEl('button', {
+        type: 'button',
+        cls: 'aster-sm-mini-btn',
+        text: this.fetchingModels ? '…' : '↻',
+        attr: { title: 'Fetch available models from your API key' }
+      });
+      refreshBtn.disabled = !!this.fetchingModels;
+      refreshBtn.addEventListener('click', async () => {
+        this.fetchingModels = true;
+        this.aiError = null;
+        this.render();
+        try {
+          const models = await this.plugin.fetchAvailableAiModels();
+          if (models.length > 0) {
+            aiCfg.cachedModels = models;
+            if (!models.includes(aiCfg.model)) aiCfg.model = models[0];
+            await this.plugin.saveData(this.plugin.data);
+            new Notice(`Loaded ${models.length} models.`);
+          } else {
+            new Notice('No compatible models returned.');
+          }
+        } catch (err) {
+          this.aiError = err && err.message ? err.message : 'Failed to fetch models.';
+        } finally {
+          this.fetchingModels = false;
+          this.render();
+        }
+      });
+
       const pinnedCount = (this.plugin.data.styleLearner.pinnedNotes || []).length;
-      info.createSpan({ text: `${provLabel} · ${aiCfg.model || 'default'}` });
       if (pinnedCount > 0) {
         info.createSpan({ cls: 'aster-sm-badge', text: `${Math.min(2, pinnedCount)} pinned example${pinnedCount === 1 ? '' : 's'}` });
       }
@@ -10200,6 +10248,7 @@ class AstrolabeSettingTab extends PluginSettingTab {
         .onChange(async (val) => {
           ai.provider = val;
           this._fetchedModels = null;
+          ai.cachedModels = [];
           if (val === 'gemini' && (!ai.model || ai.model.startsWith('gpt-'))) ai.model = 'gemini-3.8-flash';
           if (val === 'openai-compatible' && (!ai.model || ai.model.startsWith('gemini-'))) ai.model = 'gpt-4o-mini';
           await this.plugin.saveData(this.plugin.data);
@@ -10257,10 +10306,11 @@ class AstrolabeSettingTab extends PluginSettingTab {
             if (models.length === 0) {
               new Notice('No compatible text models returned by this endpoint.');
             } else {
+              ai.cachedModels = models;
               if (!models.includes(ai.model)) {
                 ai.model = models[0];
-                await this.plugin.saveData(this.plugin.data);
               }
+              await this.plugin.saveData(this.plugin.data);
               new Notice(`Loaded ${models.length} available model${models.length === 1 ? '' : 's'}.`);
             }
           } catch (err) {
